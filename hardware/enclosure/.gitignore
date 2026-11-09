@@ -2,3 +2,5 @@ preview/*.stl
 live/
 out/
 parts/
+__pycache__/
+*.pyc
