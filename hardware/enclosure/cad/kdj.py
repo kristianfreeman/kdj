@@ -252,6 +252,16 @@ TILT = float(os.environ.get("TILT", 30))     # shown on this leg (0: flat, all f
 KICKSTAND = os.environ.get("KICKSTAND", "0") == "1"
 PIN_D_LUG, PIN_D_ARM = 1.8, 2.05             # snug in the rails' lugs, free in the legs
 ANGLE = float(os.environ.get("ANGLE", 30))
+# The stand: a wedge under each side of the floor, the box's full depth, with
+# keys on top that drop into pockets under the floor, so box and stand lock
+# into one. The wedges sit between the screen's corner posts and the Pi's
+# standoffs, clear of the floor vents; inside, a pad over each pocket keeps
+# the floor thick there.
+STAND_X = (13.5, OUT_W - 21.5)               # each wedge's left side; 8 wide
+STAND_W = 8.0
+KEY_W, KEY_L, KEY_H = 4.0, 12.0, 2.0         # on the wedges' tops
+KEYS_Y = (6.0, 62.0)                         # each key's front end: front and back, clear of the back plate's lip
+KEY_GAP, PAD_H = 0.2, 2.0                    # the pockets' clearance; the pads inside, over them
 
 # --- Labels --------------------------------------------------------------------
 # Debossed into the outside faces. On their own they read in raking light;
@@ -687,6 +697,12 @@ def base_model(lettered=True):
     for x, y in RAIL_SCREWS if KICKSTAND else []:  # bosses for the rails' inserts, pressed in from below, short of the back plate
         base += (Pos(x, y, FLOOR) * Cylinder(3.5, BOSS_H, align=CTR_XY)) & (Pos(0, 0, 0) * Box(OUT_W, OUT_D - WALL - SLIDE, TOP_Z, align=MIN))
         base -= Pos(x, y, -1) * Cylinder(1.1, FLOOR + BOSS_H + 2, align=CTR_XY)   # 2.2 mm: M2.5 cuts its own thread
+    if not KICKSTAND:                               # the stand's keys: pads inside, pockets under
+        for x0 in STAND_X:
+            for y0 in KEYS_Y:
+                base += Pos(x0, y0 - 2, FLOOR - 0.01) * Box(STAND_W, KEY_L + 4, PAD_H + 0.01, align=MIN)
+        for pocket in stand_keys(KEY_GAP):
+            base -= pocket
     for x, y in FRONT_FEET if KICKSTAND else []:    # shallow recesses to locate the front feet
         base -= Pos(x, y, -1) * Cylinder(FOOT_R + 0.2, 1.6, align=CTR_XY)
     for letters in base_labels() if lettered else []:
@@ -761,20 +777,33 @@ def solids_of(shape):
     return list(shape.solids()) if hasattr(shape, "solids") else [shape]
 
 
+def stand_keys(grow=0.0):
+    """The keys on the stand's wedges, in the box's frame: up from under the
+    floor. grow: bigger all round and taller by it (the base's pockets)."""
+    keys = []
+    for x0 in STAND_X:
+        xc = x0 + STAND_W / 2
+        for y0 in KEYS_Y:
+            keys.append(Pos(xc - KEY_W / 2 - grow, y0 - grow, -1 if grow else -0.01)
+                        * Box(KEY_W + 2 * grow, KEY_L + 2 * grow, KEY_H + grow + (1 if grow else 0.01), align=MIN))
+    return keys
+
+
 def stand_model():
-    """The prototype's stand: a wedge under each side edge of the box with a
-    stop at its front, joined by a bar on the desk. The middle stays open, so
-    air reaches the floor vents. Built in the box's frame (its floor at z = 0);
-    prints as it stands, no support."""
+    """The stand: a wedge under each side of the floor, the box's depth, with
+    keys that lock into the base, joined by a plate on the desk. The middle
+    stays open, so air reaches the floor vents. Built in the box's frame (its
+    floor at z = 0); prints as it stands, no support. One piece: the stops it
+    had at the front stood on a knife edge and stayed on the printer's bed."""
     above_desk = Rot(-ANGLE, 0, 0) * Box(4 * OUT_W, 4 * OUT_D, 200, align=(Align.CENTER, Align.CENTER, Align.MIN))
     stand = None
-    for x0 in (3.0, OUT_W - 11.0):
-        rib = Pos(x0, -4, -100) * Box(8, OUT_D + 4, 100, align=MIN)          # under the floor
-        rib += Pos(x0, -4, -100) * Box(8, 4, 105, align=MIN)                 # the stop, 5 mm up the front
-        rib &= above_desk
+    for x0 in STAND_X:
+        rib = Pos(x0, 0, -100) * Box(STAND_W, OUT_D, 100, align=MIN) & above_desk
         stand = rib if stand is None else stand + rib
+    for key in stand_keys():
+        stand += key
     depth = OUT_D * math.cos(math.radians(ANGLE))
-    stand += Rot(-ANGLE, 0, 0) * (Pos(3, 6, 0) * Box(OUT_W - 6, depth - 8, 2.4, align=MIN))
+    stand += Rot(-ANGLE, 0, 0) * (Pos(0, 6, 0) * Box(OUT_W, depth - 6, 2.4, align=MIN))
     return tag(stand, f"Stand, {ANGLE:g}°", "#8a6fb3")
 
 

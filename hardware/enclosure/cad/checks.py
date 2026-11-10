@@ -12,6 +12,9 @@ print broke:
   hardware   A screw, standoff or nut the build needs that isn't on hand, or a
              screw too short to thread far enough into what it's for, or so
              long it bottoms out.
+  pieces     A part that isn't one solid: pieces touching only along an edge
+             print as separate islands (the stand's stops did, and stayed on
+             the bed).
   overhang   A downward face, as the part sits on the bed, steeper than
              OVERHANG degrees from vertical, or a flat ceiling wider than
              BRIDGE: either needs support.
@@ -235,6 +238,8 @@ def run(parts, uses, allow=()):
     have, fits = load_hardware()
     found = []
     for label, shape, to_bed in parts:
+        if len(shape.solids()) > 1:
+            found.append(finding("pieces", label, f"{len(shape.solids())} separate pieces, not one"))
         found += thin_walls(shape, label)
         found += hole_fits(shape, label, fits)
         found += overhangs(shape, label, to_bed)
