@@ -89,6 +89,13 @@ CORNER_HOLES = (111.11, 67.93)              # centred: 5 mm in from each edge
 SCREEN_PI_HOLES = [(5 + 38.11 + dx, 5 + 16.5 + dy) for dx in (0, 58) for dy in (0, 49)]
 FPC_FROM_RIGHT = 13.48                      # ribbon connector from the right edge
 FPC_LEN = 46.01                             # it stands on end, centred on this run
+# The backlight key, under the board at its back edge (the jacks' side).
+# Measured on the box (2026-11-10): 19 to 26.5 in from its right outer edge
+# (seen from the front; the left end, facing the jacks), its bottom 11.1 below
+# the glass. The manual's drawing had it at the other end.
+KEY_FROM_EDGE = (19.0, 26.5)
+KEY_BELOW_GLASS = 11.1
+KEY_ROOM = 1.0                              # the window's margin round it
 
 # --- The Pi: a 4B or a 5 (PI=4|5) ----------------------------------------------
 # The same board outline and mounting holes, so one base takes either; each
@@ -439,6 +446,18 @@ def dac_model():
     return parts
 
 
+def backlight_key():
+    """x from, x to, z of its bottom (it reaches up to the board)."""
+    return OUT_W - KEY_FROM_EDGE[1], OUT_W - KEY_FROM_EDGE[0], TOP_Z - KEY_BELOW_GLASS
+
+
+def backlight_window():
+    """x centre, z centre, width, height of the back plate's window over it."""
+    k0, k1, kz = backlight_key()
+    z0, z1 = kz - KEY_ROOM, SCREEN_Z + KEY_ROOM
+    return (k0 + k1) / 2, (z0 + z1) / 2, k1 - k0 + 2 * KEY_ROOM, z1 - z0
+
+
 def screen_model():
     """Face up: glass on top, its board below, the nuts hanging under that."""
     x0, y0, z = SCREEN_X, SCREEN_Y, SCREEN_Z
@@ -464,7 +483,8 @@ def screen_model():
     # Underside parts: the ribbon connector (on end), backlight key, fan header.
     fx = x0 + SCREEN_W - FPC_FROM_RIGHT
     parts.append(tag(Pos(fx, y0 + SCREEN_D / 2, z - 2.5) * Box(5.0, 20.0, 2.5, align=CTR_XY), "DSI connector", "#202020"))
-    parts.append(tag(Pos(x0 + 5 + 15.03, y0 + SCREEN_D - 3, z - 3.5) * Box(6.0, 3.5, 3.5, align=MIN), "Backlight key", "#c0c0c0"))
+    k0, k1, kz = backlight_key()
+    parts.append(tag(Pos(k0, y0 + SCREEN_D - 3, kz) * Box(k1 - k0, 3.5, z - kz, align=MIN), "Backlight key", "#c0c0c0"))
     parts.append(tag(Pos(x0 + SCREEN_W - 9, y0 + 14, z - 3.5) * Box(5.0, 2.5, 3.5, align=MIN), "Fan header", "#202020"))
     return parts
 
@@ -537,7 +557,8 @@ def plate_holes():
     if into > -HOLE_GAP:
         out.append(("back", Pos(PI_X + PI_W - HAT_W - HOLE_GAP, OUT_D - WALL - 0.5, hz - HAT_T - JACK_SLACK - HOLE_GAP)
                     * Box(HAT_W + 2 * HOLE_GAP, 0.5 + into + HOLE_GAP, HAT_T + 2 * (JACK_SLACK + HOLE_GAP), align=MIN)))
-    out.append(("back", Pos(SCREEN_X + 5 + 15.03 - 1, OUT_D - WALL - 1, BASE_H - 5) * Box(8, WALL + 2, 6, align=MIN)))
+    wx, wz, ww, wh = backlight_window()
+    out.append(("back", on_face(RectangleRounded(ww, wh, 0.6), "back", (wx, OUT_D, wz), WALL + 1, proud=0.5)))
     return out
 
 
@@ -555,6 +576,8 @@ def plate_labels():
     side_z = BOARD_Z + max(p[3][1] for p in PI_PORTS if p[1] == "e") + HOLE_GAP + 4
     usbs = [p for p in PI_PORTS if p[1] == "e" and p[0].startswith("USB")]
     usb_y = sum(placed(0, sum(p[2]) / 2)[1] for p in usbs) / len(usbs)
+    wx, wz, ww, wh = backlight_window()
+    out.append(("back", "LIGHT", 3.0, (wx, OUT_D, wz - wh / 2 - checks.MIN_WALL - 0.2 - 1.5)))   # under its window
     out.append(("left", "USB", 4.0, (0, usb_y, side_z)))
     out.append(("left", "LAN", 4.0, (0, placed(0, sum(ports["Ethernet"][2]) / 2)[1], side_z)))
     return [(face, label_solid(t, size, face, at)) for face, t, size, at in out]
