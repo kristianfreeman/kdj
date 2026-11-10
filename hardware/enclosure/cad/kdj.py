@@ -252,15 +252,18 @@ TILT = float(os.environ.get("TILT", 30))     # shown on this leg (0: flat, all f
 KICKSTAND = os.environ.get("KICKSTAND", "0") == "1"
 PIN_D_LUG, PIN_D_ARM = 1.8, 2.05             # snug in the rails' lugs, free in the legs
 ANGLE = float(os.environ.get("ANGLE", 30))
-# The stand: a solid wedge the box's floor rests flat on, as wide and deep
-# as the box, at ANGLE. Its low front end is STAND_LIFT thick (not a knife
-# edge), and a lip along it rises into a slot under the floor's front edge,
-# between the screen's corner posts: the box can't slide off. Under the floor
-# vents it's cut away, open to the back, so air comes in behind and up.
-STAND_LIFT = 3.0                             # the box's front edge this far off the desk
+# The stand: a solid wedge the box's floor rests flat on, at ANGLE, as wide
+# as the box, its front and back faces carrying the box's front and back
+# walls straight down to the desk: flush all round. Along its low front edge,
+# a lip rises in front of the box's front wall, so the box can't slide off.
+# The first printed base just sits against the lip, LIP_T further back; this
+# one has a notch along the bottom of its front wall that the lip fills,
+# flush. Under the floor vents the wedge is cut away, open to the back, so
+# air comes in behind and up.
+STAND_LIFT = 3.0                             # the box's front bottom edge this far off the desk
 LIP_X = (16.0, OUT_W - 16.0)                 # clear of the front posts
-LIP_Y, LIP_D, LIP_H = 4.0, 4.0, 2.0          # its front edge (in from the box's front), depth, height into the floor
-LIP_GAP, PAD_H = 0.2, 2.0                    # the slot's clearance; the pad inside, over it
+LIP_T, LIP_H = 2.0, 3.0                      # its thickness (into the front wall) and height (up it)
+LIP_GAP, PAD_H = 0.2, 3.0                    # the notch's clearance; a pad inside behind it, so the wall stays thick
 NUT_UNDER = 6.0 - FLOOR + 0.5                # the Pi posts' studs below the floor, their nuts on them, and some
 
 # --- Labels --------------------------------------------------------------------
@@ -697,8 +700,8 @@ def base_model(lettered=True):
     for x, y in RAIL_SCREWS if KICKSTAND else []:  # bosses for the rails' inserts, pressed in from below, short of the back plate
         base += (Pos(x, y, FLOOR) * Cylinder(3.5, BOSS_H, align=CTR_XY)) & (Pos(0, 0, 0) * Box(OUT_W, OUT_D - WALL - SLIDE, TOP_Z, align=MIN))
         base -= Pos(x, y, -1) * Cylinder(1.1, FLOOR + BOSS_H + 2, align=CTR_XY)   # 2.2 mm: M2.5 cuts its own thread
-    if not KICKSTAND:                               # the stand's lip: a pad inside, a slot under
-        base += Pos(LIP_X[0] - 2.5, WALL - 0.01, FLOOR - 0.01) * Box(LIP_X[1] - LIP_X[0] + 5, LIP_Y + LIP_D + 2 - WALL, PAD_H + 0.01, align=MIN)
+    if not KICKSTAND:                               # the stand's lip: a notch in the front wall, a pad behind it
+        base += Pos(LIP_X[0] - 2.5, WALL - 0.01, FLOOR - 0.01) * Box(LIP_X[1] - LIP_X[0] + 5, 4.0, PAD_H + 0.01, align=MIN)
         base -= stand_lip(LIP_GAP)
     for x, y in FRONT_FEET if KICKSTAND else []:    # shallow recesses to locate the front feet
         base -= Pos(x, y, -1) * Cylinder(FOOT_R + 0.2, 1.6, align=CTR_XY)
@@ -775,37 +778,38 @@ def solids_of(shape):
 
 
 def stand_lip(grow=0.0):
-    """The stand's lip, in the box's frame: up from under the floor. grow:
-    bigger all round and taller by it (the base's slot)."""
-    return Pos(LIP_X[0] - grow, LIP_Y - grow, -1 if grow else -0.01) * Box(
-        LIP_X[1] - LIP_X[0] + 2 * grow, LIP_D + 2 * grow, LIP_H + grow + (1 if grow else 0.01), align=MIN)
+    """The stand's lip, in the box's frame: in the bottom of the front wall.
+    grow: bigger by it, and out past the outside faces (the base's notch)."""
+    if grow:
+        return Pos(LIP_X[0] - grow, -1, -1) * Box(LIP_X[1] - LIP_X[0] + 2 * grow, 1 + LIP_T + grow, 1 + LIP_H + grow, align=MIN)
+    return Pos(LIP_X[0], 0, -0.01) * Box(LIP_X[1] - LIP_X[0], LIP_T, LIP_H + 0.01, align=MIN)
 
 
 def stand_on_desk():
-    """The box's frame to the desk's: its front edge STAND_LIFT up, tilted ANGLE."""
+    """The box's frame to the desk's: its front bottom edge STAND_LIFT up, tilted ANGLE."""
     return Pos(0, 0, STAND_LIFT) * Rot(ANGLE, 0, 0)
 
 
 def stand_model():
-    """A wedge as wide and deep as the box, its sloped top flush under the
-    floor, a lip at the low end into the floor's slot, cut away under the
-    floor vents and open to the back for air. Built on the desk, returned in
-    the box's frame. One solid, every face upright or facing up: it prints as
-    it stands, no support."""
+    """Everything under the floor, between the planes of the box's front and
+    back walls, down to the desk; the lip; cut away under the floor vents,
+    open to the back; pocketed for the Pi posts' studs and nuts (long enough
+    for the first base, which sits LIP_T further back). Returned in the box's
+    frame. One solid, no face steeper than 30 degrees past upright: it prints
+    as it stands, no support."""
     desk = stand_on_desk()
-    a = math.radians(ANGLE)
-    depth, height = OUT_D * math.cos(a), STAND_LIFT + OUT_D * math.sin(a) + 1
-    under_floor = desk * Box(4 * OUT_W, 4 * OUT_D, 300, align=(Align.CENTER, Align.CENTER, Align.MAX))
-    stand = Box(OUT_W, depth, height, align=MIN) & under_floor
+    above_desk = desk.inverse() * Box(1000, 1000, 500, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    stand = Pos(0, 0, -300) * Box(OUT_W, OUT_D, 300, align=MIN) & above_desk
     floor_vents = [c.bounding_box() for c in vents() if c.bounding_box().min.Z < FLOOR + 0.5]
     x0, x1 = min(v.min.X for v in floor_vents) - 2, max(v.max.X for v in floor_vents) + 2
-    y0 = (min(v.min.Y for v in floor_vents) - 2) * math.cos(a)    # where the floor's vents start, on the desk
-    stand -= Pos(x0, y0, -1) * Box(x1 - x0, depth, height + 2, align=MIN)
-    stand = desk.inverse() * stand
+    y0 = (min(v.min.Y for v in floor_vents) - 2) * math.cos(math.radians(ANGLE))   # where the vents start, on the desk
+    stand -= desk.inverse() * (Pos(x0, y0, -1) * Box(x1 - x0, 300, 300, align=MIN))
     stand += stand_lip()
-    for hx, hy in PI_HOLES:                         # room for the Pi posts' studs and nuts under the floor
+    for hx, hy in PI_HOLES:
         x, y, _ = placed(hx, hy)
-        stand -= Pos(x, y, -NUT_UNDER) * Cylinder(3.8, NUT_UNDER + 1, align=(Align.CENTER, Align.CENTER, Align.MIN))
+        for dy in (0, LIP_T):
+            stand -= Pos(x, y + dy, -NUT_UNDER) * Cylinder(3.8, NUT_UNDER + 1, align=(Align.CENTER, Align.CENTER, Align.MIN))
+        stand -= Pos(x - 3.8, y, -NUT_UNDER) * Box(7.6, LIP_T, NUT_UNDER + 1, align=MIN)
     return tag(stand, f"Stand, {ANGLE:g}°", "#8a6fb3")
 
 
