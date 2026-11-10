@@ -261,9 +261,10 @@ ANGLE = float(os.environ.get("ANGLE", 30))
 # flush. Under the floor vents the wedge is cut away, open to the back, so
 # air comes in behind and up.
 STAND_LIFT = 3.0                             # the box's front bottom edge this far off the desk
-LIP_X = (16.0, OUT_W - 16.0)                 # clear of the front posts
-LIP_T, LIP_H = 2.0, 3.0                      # its thickness (into the front wall) and height (up it)
-LIP_GAP, PAD_H = 0.2, 3.0                    # the notch's clearance; a pad inside behind it, so the wall stays thick
+LIP_X = (0.0, OUT_W)                         # the box's full width
+LIP_T, LIP_H = 3.0, 10.0                     # its thickness (into the front wall: the front posts' screw bores
+                                             # are 5.25 in, so no deeper) and height up the wall
+LIP_GAP = 0.2                                # the notch's clearance; inside, the front wall thickens behind it
 NUT_UNDER = 6.0 - FLOOR + 0.5                # the Pi posts' studs below the floor, their nuts on them, and some
 
 # --- Labels --------------------------------------------------------------------
@@ -701,7 +702,8 @@ def base_model(lettered=True):
         base += (Pos(x, y, FLOOR) * Cylinder(3.5, BOSS_H, align=CTR_XY)) & (Pos(0, 0, 0) * Box(OUT_W, OUT_D - WALL - SLIDE, TOP_Z, align=MIN))
         base -= Pos(x, y, -1) * Cylinder(1.1, FLOOR + BOSS_H + 2, align=CTR_XY)   # 2.2 mm: M2.5 cuts its own thread
     if not KICKSTAND:                               # the stand's lip: a notch in the front wall, a pad behind it
-        base += Pos(LIP_X[0] - 2.5, WALL - 0.01, FLOOR - 0.01) * Box(LIP_X[1] - LIP_X[0] + 5, 4.0, PAD_H + 0.01, align=MIN)
+        back = LIP_T + LIP_GAP + checks.MIN_WALL + 0.2
+        base += Pos(WALL - 0.01, WALL - 0.01, FLOOR - 0.01) * Box(IN_W + 0.02, back - WALL + 0.01, LIP_H + LIP_GAP + checks.MIN_WALL + 0.2 - FLOOR + 0.01, align=MIN)
         base -= stand_lip(LIP_GAP)
     for x, y in FRONT_FEET if KICKSTAND else []:    # shallow recesses to locate the front feet
         base -= Pos(x, y, -1) * Cylinder(FOOT_R + 0.2, 1.6, align=CTR_XY)
@@ -802,7 +804,8 @@ def stand_model():
     stand = Pos(0, 0, -300) * Box(OUT_W, OUT_D, 300, align=MIN) & above_desk
     floor_vents = [c.bounding_box() for c in vents() if c.bounding_box().min.Z < FLOOR + 0.5]
     x0, x1 = min(v.min.X for v in floor_vents) - 2, max(v.max.X for v in floor_vents) + 2
-    y0 = (min(v.min.Y for v in floor_vents) - 2) * math.cos(math.radians(ANGLE))   # where the vents start, on the desk
+    nuts = min(placed(hx, hy)[1] for hx, hy in PI_HOLES) - 3.8 - 0.5    # the front posts' pockets go in it too
+    y0 = (min(min(v.min.Y for v in floor_vents) - 2, nuts)) * math.cos(math.radians(ANGLE))   # where it starts, on the desk
     stand -= desk.inverse() * (Pos(x0, y0, -1) * Box(x1 - x0, 300, 300, align=MIN))
     stand += stand_lip()
     for hx, hy in PI_HOLES:
