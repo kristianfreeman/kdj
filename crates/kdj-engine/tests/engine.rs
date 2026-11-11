@@ -9,7 +9,8 @@ use kdj_engine::analysis::{self, synth::SynthSpec};
 use kdj_engine::steps::{Hit, Sample};
 use kdj_engine::track::{GridSource, HOT_CUES, Waveform};
 use kdj_engine::{
-    Action, BeatGrid, Edge, Engine, EngineConfig, EngineHandle, InputSender, Mode, Snapshot, StepsCommand, Track,
+    Action, BeatGrid, Edge, Engine, EngineConfig, EngineHandle, InputSender, Mode, ShepardCommand, Snapshot,
+    StepsCommand, Track,
 };
 
 #[cfg(debug_assertions)]
@@ -521,4 +522,36 @@ fn a_deck_becomes_a_drum_machine_and_back() {
         after += clicks(&rig.out);
     }
     assert_eq!(after, 0, "the pattern stopped");
+}
+
+fn loudest(out: &[f32]) -> f32 {
+    out.iter().fold(0.0, |m, v| m.max(v.abs()))
+}
+
+#[test]
+fn a_deck_becomes_a_shepard_riser_and_back() {
+    let mut rig = Rig::new(true);
+    rig.press(Action::PlayPause);
+    rig.handle.shepard(ShepardCommand::Enter);
+    assert_eq!(rig.run(1).mode, Mode::Track, "refused while the track plays");
+    let parked = rig.press(Action::PlayPause).pos;
+
+    rig.handle.shepard(ShepardCommand::Enter);
+    rig.handle.shepard(ShepardCommand::Bars(4));
+    let s = rig.run(1);
+    assert_eq!(s.mode, Mode::Shepard);
+    assert!(s.shepard.is_some_and(|v| v.bars == 4 && v.rising && !v.running));
+    rig.press(Action::PlayPause);
+    // From the next beat (at most half a second at 120), then it sounds.
+    rig.run_secs(0.7);
+    let s = rig.handle.snapshot();
+    assert!(s.shepard.is_some_and(|v| v.running), "{:?}", s.shepard);
+    assert!(loudest(&rig.out) > 0.1, "{}", loudest(&rig.out));
+    assert!(!s.playing && same(s.pos, parked), "the track stays where it was");
+
+    rig.handle.shepard(ShepardCommand::Leave);
+    let s = rig.run(1);
+    assert_eq!((s.mode, s.shepard), (Mode::Track, None));
+    rig.run_secs(0.1);
+    assert!(loudest(&rig.out) < 1e-6, "faded out");
 }

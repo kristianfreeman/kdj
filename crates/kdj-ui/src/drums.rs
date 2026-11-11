@@ -230,7 +230,7 @@ impl Drums {
 }
 
 /// A button: lit is filled with dark text, unlit outlined with grey text.
-fn button(f: &mut Frame, atlas: &Atlas, rect: [f32; 4], label: &str, lit: bool) {
+pub fn button(f: &mut Frame, atlas: &Atlas, rect: [f32; 4], label: &str, lit: bool) {
     let [left, top, width, height] = rect;
     let (middle, baseline) = (left + width / 2.0, top + height / 2.0 + 4.5);
     if lit {

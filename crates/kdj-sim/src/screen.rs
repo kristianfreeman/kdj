@@ -129,6 +129,18 @@ impl Screen {
         write_png(path, w, h, &rgba)
     }
 
+    /// Render a deck that's a Shepard riser.
+    pub fn save_shepard_png(
+        &mut self,
+        path: &Path,
+        screen: &mut kdj_ui::shepard::ShepardScreen,
+        snap: &Snapshot,
+    ) -> Result<()> {
+        self.ui.build(snap, None, kdj_ui::Overlay::Shepard(screen), "", "");
+        let (w, h, rgba) = self.ui.snapshot_rgba()?;
+        write_png(path, w, h, &rgba)
+    }
+
     /// Render the settings screen.
     pub fn save_settings_png(
         &mut self,

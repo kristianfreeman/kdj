@@ -34,6 +34,7 @@ mod net;
 mod network;
 mod rt;
 mod share;
+mod shepard;
 mod touch;
 
 use std::collections::HashMap;
@@ -59,6 +60,7 @@ use kdj_ui::Ui;
 use kdj_ui::browser::{self, Browser};
 use kdj_ui::drums::Drums;
 use kdj_ui::settings::{self, Settings};
+use kdj_ui::shepard::ShepardScreen;
 use kdj_ui::syncview::{DeckBeat, SyncView};
 use sdl2::event::Event;
 use sdl2::keyboard::{Keycode, Mod};
@@ -319,6 +321,8 @@ struct Slot {
     fetching: Option<net::Use>,
     /// The deck as a drum machine: its samples' names, the voice picked.
     drums: Drums,
+    /// The deck as a Shepard riser.
+    shepard: ShepardScreen,
 }
 
 struct Pending {
@@ -558,6 +562,7 @@ impl App {
             }
             Action::SwitchDeck => self.set_focus((self.focus + 1) % self.slots.len()),
             Action::Drums => self.toggle_drums(target),
+            Action::Shepard => self.toggle_shepard(target),
             Action::Browse => {
                 b.open = !b.open;
                 if b.open {
@@ -674,6 +679,7 @@ impl App {
         for (j, s) in self.slots.iter_mut().enumerate() {
             let letter = net::letters(first + j..first + j + 1).chars().next().unwrap_or('A');
             s.drums.letter = letter;
+            s.shepard.letter = letter;
             s.ui.view.tag = (n > 1 || shared).then_some((letter, j == self.focus));
         }
     }
@@ -917,8 +923,9 @@ impl App {
         match loaded.track {
             Ok(t) => {
                 let t = Arc::new(t);
-                // A track loaded onto a drum machine makes it a deck again.
+                // A track loaded onto a drum machine or riser makes it a deck again.
                 slot.deck.steps(kdj_engine::StepsCommand::Leave);
+                slot.deck.shepard(kdj_engine::ShepardCommand::Leave);
                 if slot.deck.load(Arc::clone(&t)).is_err() {
                     refuses_load(&slot.deck.snapshot()).unwrap_or(STOP_TO_LOAD).clone_into(&mut self.status);
                     return;
@@ -1343,6 +1350,7 @@ impl Screen {
                     from: None,
                     fetching: None,
                     drums: Drums::default(),
+                    shepard: ShepardScreen::default(),
                 })
             })
             .collect()
@@ -1549,7 +1557,8 @@ fn draw_decks(app: &mut App, snaps: &[Snapshot], size: (u32, u32), hud_text: &st
         let focused = i == app.focus;
         let other = (n > 1).then(|| &snaps[(i + 1) % n]);
         let drums = snaps[i].steps.is_some();
-        let empty = app.slots[i].current.is_none() && !drums;
+        let riser = snaps[i].shepard.is_some();
+        let empty = app.slots[i].current.is_none() && !drums && !riser;
         let status = if focused && empty && app.status.is_empty() {
             "Tap here or press Tab to browse"
         } else if focused {
@@ -1566,6 +1575,8 @@ fn draw_decks(app: &mut App, snaps: &[Snapshot], size: (u32, u32), hud_text: &st
             kdj_ui::Overlay::SyncView(&mut app.sync_view)
         } else if drums {
             kdj_ui::Overlay::Drums(&mut slot.drums)
+        } else if riser {
+            kdj_ui::Overlay::Shepard(&mut slot.shepard)
         } else {
             kdj_ui::Overlay::None
         };

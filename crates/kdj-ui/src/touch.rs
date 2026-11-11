@@ -33,6 +33,11 @@ pub enum Target {
     Decay(usize),
     Roll(usize),
     Build(usize),
+    /// The Shepard riser: up or down, bars an octave (index into
+    /// `shepard::BARS`), and the wave (0 saw, 1 triangle).
+    Rising(bool),
+    Bars(usize),
+    Wave(usize),
 }
 
 /// A target and the rectangle (x, y, w, h) it was drawn in.

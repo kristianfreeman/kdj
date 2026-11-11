@@ -59,6 +59,7 @@ const DEFAULT: &[(&str, Action)] = {
         ("`", ToggleHud),
         ("V", Action::SyncView),
         ("P", Action::Drums),
+        ("N", Action::Shepard),
         ("S", Action::Sync),
         ("M", Action::Master),
         ("Tab", Browse),

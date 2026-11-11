@@ -17,6 +17,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use crate::action::{Action, Edge, LOOP_SIZES};
 use crate::grid::BeatGrid;
 use crate::nudge::{Nudge, NudgeConfig};
+use crate::shepard::{Shepard, ShepardView, Wave};
 use crate::source::{self, Loop};
 use crate::steps::{Envelope, Hit, Sample, Steps, StepsView};
 use crate::stretch::{FeedHistory, Stretcher};
@@ -144,14 +145,30 @@ pub enum Command {
     /// Needle search to this fraction of the track (0–1).
     Needle(f64),
     Steps(StepsCommand),
+    Shepard(ShepardCommand),
 }
 
-/// What a deck is: a track player, or a drum machine (see `steps`).
+/// What a deck is: a track player, a drum machine (see `steps`) or an
+/// endless riser (see `shepard`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
     #[default]
     Track,
     Steps,
+    Shepard,
+}
+
+/// Telling the Shepard riser what to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShepardCommand {
+    /// Become the riser: refused while the track's playing; the track stays loaded, paused.
+    Enter,
+    /// Back to the track: it fades out.
+    Leave,
+    Rising(bool),
+    /// Bars an octave takes (see `shepard::BARS`).
+    Bars(u32),
+    Wave(Wave),
 }
 
 /// Telling the drum machine what to do. Voices and steps out of range are ignored.
@@ -248,6 +265,8 @@ pub struct Snapshot {
     pub mode: Mode,
     /// The drum machine, while the deck is one.
     pub steps: Option<StepsView>,
+    /// The riser, while the deck is one.
+    pub shepard: Option<ShepardView>,
 }
 
 impl Snapshot {
@@ -359,6 +378,11 @@ impl EngineHandle {
         self.commands.push(Command::Steps(command)).is_ok()
     }
 
+    /// Tell the riser something. False if the queue's full.
+    pub fn shepard(&mut self, command: ShepardCommand) -> bool {
+        self.commands.push(Command::Shepard(command)).is_ok()
+    }
+
     /// Drop tracks the engine has finished with. Call regularly from a non-audio thread.
     pub fn collect_garbage(&mut self) {
         while self.garbage.pop().is_ok() {}
@@ -409,7 +433,8 @@ pub struct Engine {
 
     mode: Mode,
     steps: Steps,
-    /// The drum machine's block, mixed in after the track's.
+    shepard: Shepard,
+    /// A generator's block (drums, riser), mixed in after the track's.
     steps_out: Vec<f32>,
 }
 
@@ -475,6 +500,7 @@ impl Engine {
             clock: 0,
             mode: Mode::Track,
             steps: Steps::new(cfg.sample_rate),
+            shepard: Shepard::new(cfg.sample_rate),
             steps_out: vec![0.0; cfg.max_block * 2],
         };
         let (snap_in, snap_out) = triple_buffer::triple_buffer(&engine.snapshot_now());
@@ -500,7 +526,7 @@ impl Engine {
     /// What this deck tells the timeline, if it's on MASTER (and not still
     /// fitting it).
     pub fn lead(&mut self) -> Option<Lead> {
-        if self.link.mode != SyncMode::Lead || self.link.taking.join || self.track.is_none() || self.mode == Mode::Steps
+        if self.link.mode != SyncMode::Lead || self.link.taking.join || self.track.is_none() || self.mode != Mode::Track
         {
             return None;
         }
@@ -588,20 +614,25 @@ impl Engine {
         };
         self.apply_pending(pending);
         self.play_body(&mut out[start * 2..], fade, !was_playing || restart);
-        self.mix_steps(out);
+        self.mix_generators(out);
         self.advance_clock(n);
     }
 
-    /// Add the drum machine's block, heard from the timeline's beat (or, with
-    /// no timeline, 120 BPM from the audio clock). It plays on after the deck
-    /// leaves it, so what's sounding rings out.
-    fn mix_steps(&mut self, out: &mut [f32]) {
+    /// Add the generators' blocks (the drum machine and the riser), heard
+    /// from the timeline's beat (or, with no timeline, 120 BPM from the audio
+    /// clock). They play on after the deck leaves them, so what's sounding
+    /// rings or fades out.
+    fn mix_generators(&mut self, out: &mut [f32]) {
         let rate = f64::from(self.grid.sample_rate);
         #[expect(clippy::cast_precision_loss, reason = "the audio clock stays far below 2^52 frames")]
         let (mut beat, bpm) = self.link.timeline.map_or((self.clock as f64 * 2.0 / rate, 120.0), |t| (t.beat, t.bpm));
         for chunk in out.chunks_mut(self.max_block * 2) {
             let buf = &mut self.steps_out[..chunk.len()];
             self.steps.render(buf, beat, bpm);
+            for (o, s) in chunk.iter_mut().zip(buf.iter()) {
+                *o += s;
+            }
+            self.shepard.render(buf, beat, bpm);
             for (o, s) in chunk.iter_mut().zip(buf.iter()) {
                 *o += s;
             }
@@ -621,6 +652,7 @@ impl Engine {
                     }
                 }
                 Command::Steps(c) => self.steps_command(c),
+                Command::Shepard(c) => self.shepard_command(c),
             }
         }
         for i in 0..self.inputs.len() {
@@ -888,11 +920,14 @@ impl Engine {
         match command {
             StepsCommand::Enter => {
                 if !self.playing {
+                    self.shepard.stop();
                     self.mode = Mode::Steps;
                 }
             }
             StepsCommand::Leave => {
-                self.mode = Mode::Track;
+                if self.mode == Mode::Steps {
+                    self.mode = Mode::Track;
+                }
                 self.steps.stop();
                 self.steps.release_roll();
             }
@@ -910,6 +945,27 @@ impl Engine {
             StepsCommand::Roll(Some((voice, every))) => self.steps.hold_roll(voice, every),
             StepsCommand::Roll(None) => self.steps.release_roll(),
             StepsCommand::Build { voice, bars } => self.steps.build(voice, bars),
+        }
+    }
+
+    fn shepard_command(&mut self, command: ShepardCommand) {
+        match command {
+            ShepardCommand::Enter => {
+                if !self.playing {
+                    self.steps.stop();
+                    self.steps.release_roll();
+                    self.mode = Mode::Shepard;
+                }
+            }
+            ShepardCommand::Leave => {
+                if self.mode == Mode::Shepard {
+                    self.mode = Mode::Track;
+                }
+                self.shepard.stop();
+            }
+            ShepardCommand::Rising(up) => self.shepard.set_rising(up),
+            ShepardCommand::Bars(bars) => self.shepard.set_bars(bars),
+            ShepardCommand::Wave(w) => self.shepard.set_wave(w),
         }
     }
 
@@ -948,11 +1004,15 @@ impl Engine {
     }
 
     fn input(&mut self, action: Action, edge: Edge) {
-        if self.mode == Mode::Steps {
-            // The drum machine's own controls come as `StepsCommand`s; of the
-            // deck's, only play means anything to it.
+        if self.mode != Mode::Track {
+            // A generator's own controls come as its commands; of the deck's,
+            // only play means anything to it.
             if (action, edge) == (Action::PlayPause, Edge::Press) {
-                self.steps.play_pause();
+                match self.mode {
+                    Mode::Steps => self.steps.play_pause(),
+                    Mode::Shepard => self.shepard.play_pause(),
+                    Mode::Track => {}
+                }
             }
             return;
         }
@@ -1311,6 +1371,7 @@ impl Engine {
             link_beat: None,
             mode: self.mode,
             steps: (self.mode == Mode::Steps).then(|| self.steps.view()),
+            shepard: (self.mode == Mode::Shepard).then(|| self.shepard.view()),
         }
     }
 }
@@ -1356,6 +1417,7 @@ impl Snapshot {
             link_beat: None,
             mode: Mode::Track,
             steps: None,
+            shepard: None,
         }
     }
 }

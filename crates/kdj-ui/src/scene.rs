@@ -129,10 +129,14 @@ impl Scene {
             let msg = if status.is_empty() { "No track" } else { status };
             centred_message(&mut self.frame, atlas, msg);
             // Drums need no track: the deck can be one straight away.
-            let f = &mut self.frame;
-            let left = badge(f, atlas, WIDTH - 16.0, 10.0, "DRUMS", false);
-            f.touch.add([left, 10.0, WIDTH - 16.0 - left, 24.0], Target::Action(Action::Drums));
-            f.touch.add([0.0, 0.0, WIDTH, HEIGHT], Target::Action(Action::Browse));
+            let frame = &mut self.frame;
+            let mut right = WIDTH - 16.0;
+            for (label, action) in [("SHEPARD", Action::Shepard), ("DRUMS", Action::Drums)] {
+                let left = badge(frame, atlas, right, 10.0, label, false);
+                frame.touch.add([left, 10.0, right - left, 24.0], Target::Action(action));
+                right = left - 8.0;
+            }
+            frame.touch.add([0.0, 0.0, WIDTH, HEIGHT], Target::Action(Action::Browse));
             return;
         };
         self.header(atlas, s, t, view);
@@ -168,6 +172,7 @@ impl Scene {
             ("SYNC", s.sync != SyncMode::Off, Action::Sync),
             ("MASTER", s.sync == SyncMode::Lead, Action::Master),
             ("DRUMS", false, Action::Drums),
+            ("SHEPARD", false, Action::Shepard),
         ];
         let mut x = WIDTH - 16.0;
         for (label, on, action) in badges {

@@ -82,6 +82,8 @@ pub enum Action {
     /// Make the deck a drum machine, with the stick's samples; again, a
     /// track player (see `steps`).
     Drums,
+    /// Make the deck a Shepard riser; again, a track player (see `shepard`).
+    Shepard,
     /// Move the keyboard to the other deck (two-deck harness).
     SwitchDeck,
     /// Open or close the settings screen.
@@ -144,6 +146,7 @@ impl Action {
                 | Self::ToggleHud
                 | Self::SyncView
                 | Self::Drums
+                | Self::Shepard
                 | Self::SwitchDeck
                 | Self::Settings
                 | Self::Browse
@@ -212,6 +215,7 @@ impl Action {
             Self::ToggleHud => "HUD",
             Self::SyncView => "SYNC VIEW",
             Self::Drums => "DRUMS",
+            Self::Shepard => "SHEPARD",
             Self::SwitchDeck => "DECK",
             Self::Settings => "SETTINGS",
             Self::Browse => "BROWSE",

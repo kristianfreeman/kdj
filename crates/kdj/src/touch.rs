@@ -59,6 +59,7 @@ impl Touch {
             | Target::Build(_) => {
                 app.drums_down(slot, hit.target);
             }
+            Target::Rising(_) | Target::Bars(_) | Target::Wave(_) => app.shepard_down(slot, hit.target),
             Target::Row(_) | Target::Back | Target::Page(_) | Target::Choice(..) | Target::Setting(_) => {}
         }
         self.down = Some(Down { slot, hit, start_y: y, scrolled: None });
@@ -67,9 +68,9 @@ impl Touch {
     /// A tap on no control: the second of a double tap on the deck screen
     /// or the sync view opens or closes the sync view.
     fn tap_nothing(&mut self, app: &mut App, at: [f32; 2]) {
-        // The steps screen's gaps are too near its steps for a double tap.
-        let drums = app.slots.get_mut(app.focus).is_some_and(|s| s.deck.snapshot().steps.is_some());
-        if app.browser.open || app.settings.open || drums {
+        // The drum and riser screens are full of controls: no double tap there.
+        let generator = app.slots.get_mut(app.focus).is_some_and(|s| s.deck.snapshot().mode != kdj_engine::Mode::Track);
+        if app.browser.open || app.settings.open || generator {
             return;
         }
         let near = |p: [f32; 2]| (p[0] - at[0]).hypot(p[1] - at[1]) < DOUBLE_TAP_PX;
@@ -108,7 +109,10 @@ impl Touch {
             | Target::Mute(_)
             | Target::Decay(_)
             | Target::Roll(_)
-            | Target::Build(_) => {}
+            | Target::Build(_)
+            | Target::Rising(_)
+            | Target::Bars(_)
+            | Target::Wave(_) => {}
         }
     }
 
@@ -140,7 +144,10 @@ impl Touch {
             | Target::Voice(_)
             | Target::Mute(_)
             | Target::Decay(_)
-            | Target::Build(_) => {}
+            | Target::Build(_)
+            | Target::Rising(_)
+            | Target::Bars(_)
+            | Target::Wave(_) => {}
         }
     }
 }

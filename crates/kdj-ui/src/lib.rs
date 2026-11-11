@@ -8,6 +8,7 @@ pub mod drums;
 pub mod gpu;
 pub mod scene;
 pub mod settings;
+pub mod shepard;
 pub mod syncview;
 pub mod text;
 pub mod touch;
@@ -28,6 +29,8 @@ pub enum Overlay<'a> {
     SyncView(&'a mut syncview::SyncView),
     /// The deck's own screen when it's a drum machine (`snap.steps`).
     Drums(&'a mut drums::Drums),
+    /// The deck's own screen when it's a Shepard riser (`snap.shepard`).
+    Shepard(&'a mut shepard::ShepardScreen),
 }
 
 #[derive(Debug)]
@@ -102,6 +105,11 @@ impl Ui {
             Overlay::Drums(d) if let Some(steps) = &snap.steps => {
                 self.scene.frame.clear();
                 d.draw(&mut self.scene.frame, &self.atlas, steps, snap.link_bpm, status);
+                return t.elapsed();
+            }
+            Overlay::Shepard(s) if let Some(view) = &snap.shepard => {
+                self.scene.frame.clear();
+                s.draw(&mut self.scene.frame, &self.atlas, view, snap.link_bpm, status);
                 return t.elapsed();
             }
             _ => {}

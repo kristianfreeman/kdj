@@ -184,6 +184,16 @@ Every screen of the deck at the panel's own 800×480, drawn by the real UI code 
 
 ![No samples](drums-no-samples.png)
 
+## Shepard
+
+**Rising**: An octave every 2 bars, saw: each tone loudest mid-range, gone at the ends.
+
+![Rising](shepard-rising.png)
+
+**Stopped, set to fall**: Falling an octave every 8 bars, triangle; dim until played.
+
+![Stopped, set to fall](shepard-stopped-set-to-fall.png)
+
 ## Mapping
 
 **Xone:K3**: config/xone-k3.toml: deck A's columns filled, deck B's outlined; unused pots and faders faint.

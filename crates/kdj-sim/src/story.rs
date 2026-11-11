@@ -69,6 +69,7 @@ pub fn run(opts: &Opts) -> Result<bool> {
     settings_stories(&mut book)?;
     sync_view_stories(&mut book)?;
     drums_stories(&mut book)?;
+    shepard_stories(&mut book)?;
     mapping_stories(&mut book)?;
     // Screens that are gone go too (and files from before names were stable).
     for e in std::fs::read_dir(&out)?.flatten() {
@@ -402,6 +403,39 @@ fn drums_stories(book: &mut Book) -> Result<()> {
     let file = book.add("Drums", "No samples", "No samples folder on the stick.");
     let status = "No samples: put a samples folder of WAVs on the stick";
     book.screen.save_drums_png(&file, &mut empty, &snap(&s), status)?;
+    Ok(())
+}
+
+/// A deck as a Shepard riser.
+fn shepard_stories(book: &mut Book) -> Result<()> {
+    use kdj_engine::Mode;
+    use kdj_engine::shepard::{Shepard, Wave};
+    use kdj_ui::shepard::ShepardScreen;
+
+    let mut screen = ShepardScreen::default();
+    screen.letter = 'B';
+    let mut out = [0.0; 256];
+    let snap = |s: &Shepard| Snapshot {
+        mode: Mode::Shepard,
+        shepard: Some(s.view()),
+        link_bpm: Some(126.0),
+        ..Snapshot::default()
+    };
+    let mut s = Shepard::new(48_000);
+    s.play_pause();
+    s.render(&mut out, 37.0, 126.0);
+    let file =
+        book.add("Shepard", "Rising", "An octave every 2 bars, saw: each tone loudest mid-range, gone at the ends.");
+    book.screen.save_shepard_png(&file, &mut screen, &snap(&s))?;
+
+    let mut s = Shepard::new(48_000);
+    s.set_rising(false);
+    s.set_bars(8);
+    s.set_wave(Wave::Triangle);
+    s.render(&mut out, 37.0, 126.0);
+    let file =
+        book.add("Shepard", "Stopped, set to fall", "Falling an octave every 8 bars, triangle; dim until played.");
+    book.screen.save_shepard_png(&file, &mut screen, &snap(&s))?;
     Ok(())
 }
 
