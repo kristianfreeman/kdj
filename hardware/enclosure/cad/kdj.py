@@ -155,6 +155,10 @@ PIS = {
         # CAM/DISP 1 (22-pin, 0.5 mm): needs a 22-to-15-pin display cable.
         "dsi": (48.75, 8.45, 5.5),
         "ribbon": (12.0, 11.0),              # the 22-pin end; over the heatsink, under the HAT
+        # More room round the USB and Ethernet jacks: the 2026-11-11 print
+        # went on, just, tight. Their bodies deeper in than the 1.5 mm
+        # measured reach into the plate.
+        "end_slack": 0.2,
     },
 }[PI]
 PI_NAME, PI_PORTS = PIS["name"], PIS["ports"]
@@ -523,7 +527,8 @@ def plate_holes():
     for name, edge, (a0, a1), (z0, z1), reach, shape, pocket in PI_PORTS:
         face, u, z = ("back" if edge == "s" else "left"), (a0 + a1) / 2, BOARD_Z + (z0 + z1) / 2
         at = (placed(u, 0)[0], OUT_D, z) if edge == "s" else (0, placed(0, u)[1], z)
-        w, h = a1 - a0 + 2 * HOLE_GAP, z1 - z0 + 2 * HOLE_GAP
+        gap = HOLE_GAP + (PIS.get("end_slack", 0.0) if edge == "e" else 0.0)
+        w, h = a1 - a0 + 2 * gap, z1 - z0 + 2 * gap
         into = reach - (FACE_INSET + (OVERHANG_S if edge == "s" else OVERHANG_E) - WALL)   # how far it reaches into the plate
         if shape == "relief":                       # covered: a recess on the inside face
             x = placed(u, 0)[0]
