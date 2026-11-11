@@ -10,6 +10,8 @@
 //! | `GET /sources/{id}/library` | What's in one (a `Listing`, JSON) |
 //! | `GET /sources/{id}/tracks/{n}/audio` | A track's audio file |
 //! | `GET /sources/{id}/tracks/{n}/{dat,ext,2ex}` | Its Rekordbox analysis |
+//! | `GET /samples` | The drum machine's samples here: file names (JSON) |
+//! | `GET /samples/{n}` | One of them |
 //!
 //! Tracks go by their place in the listing, so only files a scan listed are
 //! ever served, and only to kdjs that have said hello. A loaded track is
@@ -145,6 +147,19 @@ impl Server {
                     .map_or(Reply::Status(500, "Internal Server Error"), |b| Reply::Json(b.into()))
             }
             ["sources", id, "library"] => find(id).map_or(NOT_FOUND, |s| Reply::Json(Arc::clone(&s.listing))),
+            ["samples"] => {
+                let names: Vec<String> = crate::drums::shared_files()
+                    .iter()
+                    .filter_map(|p| Some(p.file_name()?.to_string_lossy().into_owned()))
+                    .collect();
+                serde_json::to_vec(&names)
+                    .map_or(Reply::Status(500, "Internal Server Error"), |b| Reply::Json(b.into()))
+            }
+            ["samples", n] => n
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| crate::drums::shared_files().get(n).cloned())
+                .map_or(NOT_FOUND, |p| Reply::File(p, crate::drums::MAX_SAMPLE_BYTES)),
             ["sources", id, "tracks", n, what] => match (track(id, n), *what) {
                 (Some((audio, _)), "audio") => Reply::File(audio, u64::MAX),
                 (Some((_, dat)), "dat") => Reply::File(dat.with_extension("DAT"), MAX_ANLZ_BYTES),

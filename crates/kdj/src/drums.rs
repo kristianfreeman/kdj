@@ -2,10 +2,13 @@
 //! finding the stick's samples and loading them in the background, and the
 //! steps screen's touches.
 //!
-//! The samples are the audio files in a `samples` folder at the top of a
-//! stick (or the folder given with `--samples`): the first eight by name, one
-//! a voice. The engine's own side is `kdj_engine::steps`.
+//! The samples are the audio files (WAV, AIFF, FLAC, MP3, Ogg, M4A) in a
+//! `samples` folder at the top of a stick, or the folder given with
+//! `--samples`: the first eight by name, one a voice. With no such folder
+//! here, they come from another kdj's stick over the network (see
+//! `share`'s `/samples`). The engine's own side is `kdj_engine::steps`.
 
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
@@ -21,13 +24,16 @@ const EXTENSIONS: [&str; 7] = ["wav", "aif", "aiff", "flac", "mp3", "ogg", "m4a"
 /// What the folder on a stick is called.
 const FOLDERS: [&str; 3] = ["samples", "Samples", "SAMPLES"];
 
-pub const NO_SAMPLES: &str = "No samples: put a samples folder of WAVs on the stick";
+pub const NO_SAMPLES: &str = "No samples: put a samples folder of audio files on a stick";
+/// A sample from another kdj, at most (20 s of 96 kHz 32-bit stereo is 15 MB).
+pub const MAX_SAMPLE_BYTES: u64 = 64 << 20;
 const STOP_FIRST: &str = "Stop the track to make this deck drums";
 
 /// A deck's samples, loaded: each voice's, or why it couldn't be.
 pub struct Loaded {
     deck: usize,
-    from: PathBuf,
+    /// Where they came from, to say so; None if nowhere had any.
+    from: Option<String>,
     voices: Vec<Result<Sample, String>>,
 }
 
@@ -53,11 +59,54 @@ fn files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn load_in_background(deck: usize, from: PathBuf, sample_rate: u32, tx: mpsc::Sender<Loaded>) {
+/// The samples this kdj shares with the others: its own sticks' only.
+pub fn shared_files() -> Vec<PathBuf> {
+    folder(None).map(|d| files(&d)).unwrap_or_default()
+}
+
+/// Load the samples in `local`, or failing that from the first of `peers`
+/// (their names and library services) that shares some.
+fn load_in_background(
+    deck: usize,
+    local: Option<PathBuf>,
+    peers: Vec<(String, SocketAddr)>,
+    sample_rate: u32,
+    tx: mpsc::Sender<Loaded>,
+) {
     std::thread::spawn(move || {
-        let voices = files(&from).iter().map(|p| Sample::load(p, sample_rate).map_err(|e| format!("{e:#}"))).collect();
-        let _ = tx.send(Loaded { deck, from, voices });
+        let from_peers = || {
+            peers
+                .iter()
+                .find_map(|(who, addr)| {
+                    let voices = fetch(*addr, sample_rate)?;
+                    Some(Loaded { deck, from: Some(format!("{who}'s stick")), voices })
+                })
+                .unwrap_or(Loaded { deck, from: None, voices: Vec::new() })
+        };
+        let from_here = |dir: PathBuf| {
+            let voices =
+                files(&dir).iter().map(|p| Sample::load(p, sample_rate).map_err(|e| format!("{e:#}"))).collect();
+            Loaded { deck, from: Some(dir.display().to_string()), voices }
+        };
+        let loaded = local.map_or_else(from_peers, from_here);
+        let _ = tx.send(loaded);
     });
+}
+
+/// Another kdj's samples, if it shares any.
+fn fetch(addr: SocketAddr, sample_rate: u32) -> Option<Vec<Result<Sample, String>>> {
+    let names: Vec<String> = crate::share::get(addr, "/samples", 1 << 20)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .filter(|n: &Vec<String>| !n.is_empty())?;
+    let one = |n: usize, file: &str| {
+        let path = Path::new(file);
+        let name = path.file_stem().map_or_else(|| file.to_owned(), |s| s.to_string_lossy().into_owned());
+        let ext = path.extension().map(|e| e.to_string_lossy().into_owned());
+        let bytes = crate::share::get(addr, &format!("/samples/{n}"), MAX_SAMPLE_BYTES)?;
+        Sample::from_bytes(name, bytes, ext.as_deref(), sample_rate)
+    };
+    Some(names.iter().enumerate().map(|(n, file)| one(n, file).map_err(|e| format!("{file}: {e:#}"))).collect())
 }
 
 impl App {
@@ -81,13 +130,15 @@ impl App {
         if slot.drums.names.iter().any(|n| !n.is_empty()) {
             return;
         }
-        match folder(self.samples_dir.as_deref()) {
-            Some(dir) => {
-                self.status = format!("Loading samples from {}…", dir.display());
-                load_in_background(target, dir, self.sample_rate, self.samples.0.clone());
-            }
-            None => NO_SAMPLES.clone_into(&mut self.status),
+        let local = folder(self.samples_dir.as_deref());
+        let peers: Vec<_> = self.net.as_ref().map_or_else(Vec::new, |n| n.peers());
+        let peers: Vec<_> = peers.iter().filter_map(|p| Some((crate::share::label(p), p.library?.0))).collect();
+        if local.is_none() && peers.is_empty() {
+            NO_SAMPLES.clone_into(&mut self.status);
+            return;
         }
+        "Loading samples…".clone_into(&mut self.status);
+        load_in_background(target, local, peers, self.sample_rate, self.samples.0.clone());
     }
 
     /// Give a deck the samples that finished loading.
@@ -106,10 +157,12 @@ impl App {
                     Err(e) => problems.push(e),
                 }
             }
+            let from = loaded.from.as_deref().unwrap_or_default();
             self.status = match (count, problems.first()) {
-                (0, None) => format!("No audio files in {}", loaded.from.display()),
+                _ if loaded.from.is_none() => NO_SAMPLES.to_owned(),
+                (0, None) => format!("No audio files in {from}"),
                 (_, Some(e)) => format!("Couldn't load a sample: {e}"),
-                (n, None) => format!("{n} samples from {}", loaded.from.display()),
+                (n, None) => format!("{n} samples from {from}"),
             };
         }
     }
