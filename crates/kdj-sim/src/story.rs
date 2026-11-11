@@ -68,6 +68,7 @@ pub fn run(opts: &Opts) -> Result<bool> {
     browser_stories(&mut book)?;
     settings_stories(&mut book)?;
     sync_view_stories(&mut book)?;
+    drums_stories(&mut book)?;
     mapping_stories(&mut book)?;
     // Screens that are gone go too (and files from before names were stable).
     for e in std::fs::read_dir(&out)?.flatten() {
@@ -317,6 +318,90 @@ fn sync_view_stories(book: &mut Book) -> Result<()> {
         let file = book.add("Sync view", name, note);
         book.screen.save_sync_view_png(&file, &mut v)?;
     }
+    Ok(())
+}
+
+/// A deck as a drum machine: a kit of eight samples and a pattern.
+fn drums_stories(book: &mut Book) -> Result<()> {
+    use std::sync::Arc;
+
+    use kdj_engine::Mode;
+    use kdj_engine::steps::{Hit, Sample, Steps};
+    use kdj_ui::drums::Drums;
+
+    const KIT: [&str; 8] = ["kick 909", "snare 909", "clap", "closed hat", "open hat", "ride", "low tom", "hey"];
+    let rows: [&str; 8] = [
+        "A...o...o...o...",
+        ".......o......o.",
+        "....A.......A...",
+        "o.o.o.o.o.o.o.oo",
+        "..A...A...A...A.",
+        "o..o..o..o..o...",
+        ".............o.o",
+        "..........o.....",
+    ];
+    let kit = || {
+        let mut s = Steps::new(48_000);
+        for (voice, name) in KIT.iter().enumerate() {
+            s.set_sample(voice, Some(Arc::new(Sample::new((*name).into(), vec![0.0; 2]))));
+            for (step, c) in rows[voice].chars().enumerate() {
+                s.set(
+                    voice,
+                    step,
+                    if c == 'A' {
+                        Hit::Accent
+                    } else if c == 'o' {
+                        Hit::On
+                    } else {
+                        Hit::Off
+                    },
+                );
+            }
+        }
+        s
+    };
+    let names = || KIT.map(String::from);
+    let snap =
+        |s: &Steps| Snapshot { mode: Mode::Steps, steps: Some(s.view()), link_bpm: Some(126.0), ..Snapshot::default() };
+    let mut out = [0.0; 256];
+
+    let mut s = kit();
+    s.toggle_mute(5);
+    s.play();
+    s.render(&mut out, 66.25, 126.0);
+    let mut d = Drums::default();
+    (d.names, d.letter) = (names(), 'B');
+    let file =
+        book.add("Drums", "A pattern", "Playing step 10; the ride muted; the kick picked, its whole sample playing.");
+    book.screen.save_drums_png(&file, &mut d, &snap(&s), "")?;
+
+    let mut s = kit();
+    s.render(&mut out, 61.0, 126.0);
+    s.play();
+    let file =
+        book.add("Drums", "Starting on the beat", "Play pressed: it starts on the next beat, in time with Link.");
+    book.screen.save_drums_png(&file, &mut d, &snap(&s), "")?;
+
+    let mut s = kit();
+    s.play();
+    s.render(&mut out, 62.5, 126.0);
+    s.build(1, 8);
+    s.render(&mut out, 79.5, 126.0);
+    d.selected = 1;
+    d.decay[1] = 2;
+    let file = book.add(
+        "Drums",
+        "Building",
+        "An 8-bar build on the snare, halfway: rolling in sixteenths, the drop 4 bars off.",
+    );
+    book.screen.save_drums_png(&file, &mut d, &snap(&s), "")?;
+
+    let s = Steps::new(48_000);
+    let mut empty = Drums::default();
+    empty.letter = 'B';
+    let file = book.add("Drums", "No samples", "No samples folder on the stick.");
+    let status = "No samples: put a samples folder of WAVs on the stick";
+    book.screen.save_drums_png(&file, &mut empty, &snap(&s), status)?;
     Ok(())
 }
 

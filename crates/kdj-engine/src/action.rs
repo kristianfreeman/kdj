@@ -79,6 +79,9 @@ pub enum Action {
     ToggleHud,
     /// Open or close the sync view: both decks' beats, to beatmatch by hand.
     SyncView,
+    /// Make the deck a drum machine, with the stick's samples; again, a
+    /// track player (see `steps`).
+    Drums,
     /// Move the keyboard to the other deck (two-deck harness).
     SwitchDeck,
     /// Open or close the settings screen.
@@ -140,6 +143,7 @@ impl Action {
                 | Self::ZoomOut
                 | Self::ToggleHud
                 | Self::SyncView
+                | Self::Drums
                 | Self::SwitchDeck
                 | Self::Settings
                 | Self::Browse
@@ -207,6 +211,7 @@ impl Action {
             Self::ZoomOut => "ZOOM −",
             Self::ToggleHud => "HUD",
             Self::SyncView => "SYNC VIEW",
+            Self::Drums => "DRUMS",
             Self::SwitchDeck => "DECK",
             Self::Settings => "SETTINGS",
             Self::Browse => "BROWSE",

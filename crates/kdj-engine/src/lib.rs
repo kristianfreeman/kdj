@@ -12,11 +12,12 @@ pub mod midimap;
 pub mod nudge;
 pub mod session;
 pub mod source;
+pub mod steps;
 pub mod stretch;
 pub mod sync;
 pub mod track;
 
 pub use action::{Action, Edge};
-pub use engine::{Engine, EngineConfig, EngineHandle, InputSender, Lead, Snapshot};
+pub use engine::{Engine, EngineConfig, EngineHandle, InputSender, Lead, Mode, Snapshot, StepsCommand};
 pub use grid::BeatGrid;
 pub use track::Track;

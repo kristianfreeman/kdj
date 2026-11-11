@@ -24,6 +24,15 @@ pub enum Target {
     Choice(usize, usize),
     /// A settings row's action button.
     Setting(usize),
+    /// The drum machine: a step (voice, step), a voice's name, its mute,
+    /// and the highlighted voice's decay, roll and build buttons (by index
+    /// into `DECAYS`, `ROLLS`, `BUILDS`).
+    Step(usize, usize),
+    Voice(usize),
+    Mute(usize),
+    Decay(usize),
+    Roll(usize),
+    Build(usize),
 }
 
 /// A target and the rectangle (x, y, w, h) it was drawn in.

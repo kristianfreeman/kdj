@@ -4,6 +4,7 @@
 pub mod browser;
 pub mod diagram;
 pub mod draw;
+pub mod drums;
 pub mod gpu;
 pub mod scene;
 pub mod settings;
@@ -25,6 +26,8 @@ pub enum Overlay<'a> {
     Browser(&'a mut browser::Browser),
     Settings(&'a mut settings::Settings),
     SyncView(&'a mut syncview::SyncView),
+    /// The deck's own screen when it's a drum machine (`snap.steps`).
+    Drums(&'a mut drums::Drums),
 }
 
 #[derive(Debug)]
@@ -94,6 +97,11 @@ impl Ui {
             Overlay::SyncView(v) if v.open => {
                 self.scene.frame.clear();
                 v.draw(&mut self.scene.frame, &self.atlas);
+                return t.elapsed();
+            }
+            Overlay::Drums(d) if let Some(steps) = &snap.steps => {
+                self.scene.frame.clear();
+                d.draw(&mut self.scene.frame, &self.atlas, steps, snap.link_bpm, status);
                 return t.elapsed();
             }
             _ => {}

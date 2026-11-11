@@ -6,8 +6,11 @@ use std::sync::Arc;
 
 use assert_no_alloc::assert_no_alloc;
 use kdj_engine::analysis::{self, synth::SynthSpec};
+use kdj_engine::steps::{Hit, Sample};
 use kdj_engine::track::{GridSource, HOT_CUES, Waveform};
-use kdj_engine::{Action, BeatGrid, Edge, Engine, EngineConfig, EngineHandle, InputSender, Snapshot, Track};
+use kdj_engine::{
+    Action, BeatGrid, Edge, Engine, EngineConfig, EngineHandle, InputSender, Mode, Snapshot, StepsCommand, Track,
+};
 
 #[cfg(debug_assertions)]
 #[global_allocator]
@@ -472,4 +475,50 @@ fn the_fine_fader_adds_up_to_a_percent_and_reset_still_means_zero() {
     assert!(same(s.tempo_pct, 0.0) && same(s.rate, 1.0), "{} {}", s.tempo_pct, s.rate);
     rig.controller.fine_fader(1.0);
     assert!(same(rig.run(1).tempo_pct, 0.63), "and it counts from there");
+}
+
+/// Clicks in the last block: frames at full scale on the left.
+fn clicks(out: &[f32]) -> usize {
+    out.as_chunks::<2>().0.iter().filter(|f| f[0] > 0.99).count()
+}
+
+#[test]
+fn a_deck_becomes_a_drum_machine_and_back() {
+    let mut rig = Rig::new(true);
+    rig.press(Action::PlayPause);
+    rig.handle.steps(StepsCommand::Enter);
+    assert_eq!(rig.run(1).mode, Mode::Track, "refused while the track plays");
+    let parked = rig.press(Action::PlayPause).pos;
+
+    rig.handle.steps(StepsCommand::Enter);
+    let s = rig.run(1);
+    assert_eq!(s.mode, Mode::Steps);
+    let mut click = vec![0.0; 64];
+    click[..2].fill(1.0);
+    rig.handle.steps(StepsCommand::Sample(0, Some(Arc::new(Sample::new("click".into(), click)))));
+    for step in 0..16 {
+        rig.handle.steps(StepsCommand::Set { voice: 0, step, hit: Hit::Accent });
+    }
+    // Play starts the pattern, not the track. With no timeline it runs at
+    // 120 BPM, a sixteenth every 6,000 frames, from the next beat.
+    rig.press(Action::PlayPause);
+    let mut heard = 0;
+    for _ in 0..1500 {
+        rig.run(1);
+        heard += clicks(&rig.out);
+    }
+    let s = rig.handle.snapshot();
+    assert!((28..=32).contains(&heard), "{heard} sixteenths in 4 s");
+    assert!(s.steps.is_some_and(|v| v.running && v.loaded == 1));
+    assert!(!s.playing && same(s.pos, parked), "the track stays where it was");
+
+    rig.handle.steps(StepsCommand::Leave);
+    let s = rig.run(1);
+    assert_eq!((s.mode, s.steps), (Mode::Track, None));
+    let mut after = 0;
+    for _ in 0..400 {
+        rig.run(1);
+        after += clicks(&rig.out);
+    }
+    assert_eq!(after, 0, "the pattern stopped");
 }

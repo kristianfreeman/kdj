@@ -51,6 +51,14 @@ impl Touch {
             Target::Needle => {
                 app.slots[slot].deck.needle(hit.fraction(x));
             }
+            Target::Step(..)
+            | Target::Voice(_)
+            | Target::Mute(_)
+            | Target::Decay(_)
+            | Target::Roll(_)
+            | Target::Build(_) => {
+                app.drums_down(slot, hit.target);
+            }
             Target::Row(_) | Target::Back | Target::Page(_) | Target::Choice(..) | Target::Setting(_) => {}
         }
         self.down = Some(Down { slot, hit, start_y: y, scrolled: None });
@@ -59,7 +67,9 @@ impl Touch {
     /// A tap on no control: the second of a double tap on the deck screen
     /// or the sync view opens or closes the sync view.
     fn tap_nothing(&mut self, app: &mut App, at: [f32; 2]) {
-        if app.browser.open || app.settings.open {
+        // The steps screen's gaps are too near its steps for a double tap.
+        let drums = app.slots.get_mut(app.focus).is_some_and(|s| s.deck.snapshot().steps.is_some());
+        if app.browser.open || app.settings.open || drums {
             return;
         }
         let near = |p: [f32; 2]| (p[0] - at[0]).hypot(p[1] - at[1]) < DOUBLE_TAP_PX;
@@ -88,7 +98,17 @@ impl Touch {
                 app.browser.scroll_by(rows - done);
                 d.scrolled = Some(rows);
             }
-            Target::Action(_) | Target::Back | Target::Page(_) | Target::Choice(..) | Target::Setting(_) => {}
+            Target::Action(_)
+            | Target::Back
+            | Target::Page(_)
+            | Target::Choice(..)
+            | Target::Setting(_)
+            | Target::Step(..)
+            | Target::Voice(_)
+            | Target::Mute(_)
+            | Target::Decay(_)
+            | Target::Roll(_)
+            | Target::Build(_) => {}
         }
     }
 
@@ -113,7 +133,14 @@ impl Touch {
                     app.setting_action(key);
                 }
             }
-            Target::Row(_) | Target::Needle => {}
+            Target::Roll(_) => app.drums_up(d.slot, d.hit.target),
+            Target::Row(_)
+            | Target::Needle
+            | Target::Step(..)
+            | Target::Voice(_)
+            | Target::Mute(_)
+            | Target::Decay(_)
+            | Target::Build(_) => {}
         }
     }
 }

@@ -18,6 +18,7 @@ use crate::action::{Action, Edge, LOOP_SIZES};
 use crate::grid::BeatGrid;
 use crate::nudge::{Nudge, NudgeConfig};
 use crate::source::{self, Loop};
+use crate::steps::{Envelope, Hit, Sample, Steps, StepsView};
 use crate::stretch::{FeedHistory, Stretcher};
 use crate::sync::{self, QUANTUM, SyncMode, Timeline};
 use crate::track::{HOT_CUES, HotCue, Track};
@@ -142,6 +143,54 @@ pub enum Command {
     Input(Action, Edge),
     /// Needle search to this fraction of the track (0–1).
     Needle(f64),
+    Steps(StepsCommand),
+}
+
+/// What a deck is: a track player, or a drum machine (see `steps`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Track,
+    Steps,
+}
+
+/// Telling the drum machine what to do. Voices and steps out of range are ignored.
+#[derive(Debug)]
+pub enum StepsCommand {
+    /// Become a drum machine. Refused while the track's playing: a live deck
+    /// never changes under you. The track stays loaded, paused.
+    Enter,
+    /// Back to the track; the pattern stops and what's sounding rings out.
+    Leave,
+    /// A tap on a step: off, on, accent, off.
+    Cycle {
+        voice: usize,
+        step: usize,
+    },
+    Set {
+        voice: usize,
+        step: usize,
+        hit: Hit,
+    },
+    Clear(usize),
+    ToggleMute(usize),
+    Sample(usize, Option<Arc<Sample>>),
+    Level(usize, f32),
+    Envelope(usize, Envelope),
+    /// Roll a voice every so many beats while held; None lets go.
+    Roll(Option<(usize, f64)>),
+    /// Build on a voice over so many bars, from the next bar (again: off).
+    Build {
+        voice: usize,
+        bars: u32,
+    },
+}
+
+/// What the engine hands back to be freed off the audio thread.
+#[derive(Debug)]
+enum Garbage {
+    Track(#[expect(dead_code, reason = "held only to be dropped on the UI thread")] Arc<Track>),
+    Sample(#[expect(dead_code, reason = "held only to be dropped on the UI thread")] Arc<Sample>),
 }
 
 /// What the engine looks like right now. Copied out once per audio callback.
@@ -196,6 +245,9 @@ pub struct Snapshot {
     /// on the session reads alike, SYNC on or off, so another kdj can tell
     /// where this deck's beat is (see `kdj`'s sync view).
     pub link_beat: Option<f64>,
+    pub mode: Mode,
+    /// The drum machine, while the deck is one.
+    pub steps: Option<StepsView>,
 }
 
 impl Snapshot {
@@ -225,7 +277,7 @@ impl Default for EngineConfig {
 pub struct EngineHandle {
     commands: Producer<Command>,
     snapshot: triple_buffer::Output<Snapshot>,
-    garbage: Consumer<Arc<Track>>,
+    garbage: Consumer<Garbage>,
 }
 
 impl std::fmt::Debug for EngineHandle {
@@ -301,6 +353,12 @@ impl EngineHandle {
         *self.snapshot.read()
     }
 
+    /// Tell the drum machine something. False if the queue's full (the
+    /// command, and any sample in it, is dropped here).
+    pub fn steps(&mut self, command: StepsCommand) -> bool {
+        self.commands.push(Command::Steps(command)).is_ok()
+    }
+
     /// Drop tracks the engine has finished with. Call regularly from a non-audio thread.
     pub fn collect_garbage(&mut self) {
         while self.garbage.pop().is_ok() {}
@@ -311,7 +369,7 @@ impl EngineHandle {
 pub struct Engine {
     commands: Consumer<Command>,
     inputs: Vec<Consumer<Input>>,
-    garbage: Producer<Arc<Track>>,
+    garbage: Producer<Garbage>,
     snapshot: triple_buffer::Input<Snapshot>,
 
     track: Option<Arc<Track>>,
@@ -348,6 +406,11 @@ pub struct Engine {
     scratch: Vec<f32>,
     max_block: usize,
     clock: u64,
+
+    mode: Mode,
+    steps: Steps,
+    /// The drum machine's block, mixed in after the track's.
+    steps_out: Vec<f32>,
 }
 
 impl std::fmt::Debug for Engine {
@@ -370,7 +433,7 @@ impl Engine {
     #[must_use]
     pub fn new(cfg: EngineConfig) -> (Self, EngineHandle, Vec<InputSender>) {
         let (cmd_tx, cmd_rx) = RingBuffer::new(256);
-        let (garbage_tx, garbage_rx) = RingBuffer::new(16);
+        let (garbage_tx, garbage_rx) = RingBuffer::new(32);
         let grid = BeatGrid::new(120.0, 0.0, cfg.sample_rate);
         let stretcher = Stretcher::new(cfg.sample_rate);
         // Room for the fastest block or a full seek preroll.
@@ -410,6 +473,9 @@ impl Engine {
             scratch,
             max_block: cfg.max_block,
             clock: 0,
+            mode: Mode::Track,
+            steps: Steps::new(cfg.sample_rate),
+            steps_out: vec![0.0; cfg.max_block * 2],
         };
         let (snap_in, snap_out) = triple_buffer::triple_buffer(&engine.snapshot_now());
         engine.snapshot = snap_in;
@@ -434,7 +500,8 @@ impl Engine {
     /// What this deck tells the timeline, if it's on MASTER (and not still
     /// fitting it).
     pub fn lead(&mut self) -> Option<Lead> {
-        if self.link.mode != SyncMode::Lead || self.link.taking.join || self.track.is_none() {
+        if self.link.mode != SyncMode::Lead || self.link.taking.join || self.track.is_none() || self.mode == Mode::Steps
+        {
             return None;
         }
         let bpm = self.grid.bpm * self.base_rate();
@@ -521,7 +588,25 @@ impl Engine {
         };
         self.apply_pending(pending);
         self.play_body(&mut out[start * 2..], fade, !was_playing || restart);
+        self.mix_steps(out);
         self.advance_clock(n);
+    }
+
+    /// Add the drum machine's block, heard from the timeline's beat (or, with
+    /// no timeline, 120 BPM from the audio clock). It plays on after the deck
+    /// leaves it, so what's sounding rings out.
+    fn mix_steps(&mut self, out: &mut [f32]) {
+        let rate = f64::from(self.grid.sample_rate);
+        #[expect(clippy::cast_precision_loss, reason = "the audio clock stays far below 2^52 frames")]
+        let (mut beat, bpm) = self.link.timeline.map_or((self.clock as f64 * 2.0 / rate, 120.0), |t| (t.beat, t.bpm));
+        for chunk in out.chunks_mut(self.max_block * 2) {
+            let buf = &mut self.steps_out[..chunk.len()];
+            self.steps.render(buf, beat, bpm);
+            for (o, s) in chunk.iter_mut().zip(buf.iter()) {
+                *o += s;
+            }
+            beat += frames_f64(chunk.len() / 2) * bpm / 60.0 / rate;
+        }
     }
 
     /// Act on everything queued since the last block, from every input.
@@ -531,10 +616,11 @@ impl Engine {
                 Command::Load(t) => self.load(t),
                 Command::Input(a, e) => self.input(a, e),
                 Command::Needle(f) => {
-                    if !self.playing && f.is_finite() {
+                    if !self.playing && f.is_finite() && self.mode == Mode::Track {
                         self.seek(f.clamp(0.0, 1.0) * self.track_end());
                     }
                 }
+                Command::Steps(c) => self.steps_command(c),
             }
         }
         for i in 0..self.inputs.len() {
@@ -798,6 +884,35 @@ impl Engine {
         });
     }
 
+    fn steps_command(&mut self, command: StepsCommand) {
+        match command {
+            StepsCommand::Enter => {
+                if !self.playing {
+                    self.mode = Mode::Steps;
+                }
+            }
+            StepsCommand::Leave => {
+                self.mode = Mode::Track;
+                self.steps.stop();
+                self.steps.release_roll();
+            }
+            StepsCommand::Cycle { voice, step } => self.steps.cycle(voice, step),
+            StepsCommand::Set { voice, step, hit } => self.steps.set(voice, step, hit),
+            StepsCommand::Clear(voice) => self.steps.clear(voice),
+            StepsCommand::ToggleMute(voice) => self.steps.toggle_mute(voice),
+            StepsCommand::Sample(voice, sample) => {
+                if let Some(old) = self.steps.set_sample(voice, sample) {
+                    self.dispose_garbage(Garbage::Sample(old));
+                }
+            }
+            StepsCommand::Level(voice, level) => self.steps.set_level(voice, level),
+            StepsCommand::Envelope(voice, env) => self.steps.set_envelope(voice, env),
+            StepsCommand::Roll(Some((voice, every))) => self.steps.hold_roll(voice, every),
+            StepsCommand::Roll(None) => self.steps.release_roll(),
+            StepsCommand::Build { voice, bars } => self.steps.build(voice, bars),
+        }
+    }
+
     fn load(&mut self, track: Arc<Track>) {
         if self.playing || self.locked {
             self.dispose(track);
@@ -816,12 +931,16 @@ impl Engine {
         self.pending.jump = Some(Jump::To(self.cue));
     }
 
+    fn dispose(&mut self, track: Arc<Track>) {
+        self.dispose_garbage(Garbage::Track(track));
+    }
+
     #[expect(
         clippy::mem_forget,
         reason = "only when the garbage queue is full: leaking a track beats freeing it on the audio thread"
     )]
-    fn dispose(&mut self, track: Arc<Track>) {
-        if let Err(rtrb::PushError::Full(t)) = self.garbage.push(track) {
+    fn dispose_garbage(&mut self, garbage: Garbage) {
+        if let Err(rtrb::PushError::Full(t)) = self.garbage.push(garbage) {
             // Leaking beats freeing on the audio thread. The UI drains this
             // queue every frame, so it doesn't fill in practice.
             std::mem::forget(t);
@@ -829,6 +948,14 @@ impl Engine {
     }
 
     fn input(&mut self, action: Action, edge: Edge) {
+        if self.mode == Mode::Steps {
+            // The drum machine's own controls come as `StepsCommand`s; of the
+            // deck's, only play means anything to it.
+            if (action, edge) == (Action::PlayPause, Edge::Press) {
+                self.steps.play_pause();
+            }
+            return;
+        }
         if self.track.is_none() {
             return;
         }
@@ -1182,6 +1309,8 @@ impl Engine {
             link_peers: self.link.timeline.and_then(|t| t.peers),
             link_phase: self.link.phase,
             link_beat: None,
+            mode: self.mode,
+            steps: (self.mode == Mode::Steps).then(|| self.steps.view()),
         }
     }
 }
@@ -1225,6 +1354,8 @@ impl Snapshot {
             link_peers: None,
             link_phase: None,
             link_beat: None,
+            mode: Mode::Track,
+            steps: None,
         }
     }
 }

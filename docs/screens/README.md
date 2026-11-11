@@ -166,6 +166,24 @@ Every screen of the deck at the panel's own 800×480, drawn by the real UI code 
 
 ![Alone](sync-view-alone.png)
 
+## Drums
+
+**A pattern**: Playing step 10; the ride muted; the kick picked, its whole sample playing.
+
+![A pattern](drums-a-pattern.png)
+
+**Starting on the beat**: Play pressed: it starts on the next beat, in time with Link.
+
+![Starting on the beat](drums-starting-on-the-beat.png)
+
+**Building**: An 8-bar build on the snare, halfway: rolling in sixteenths, the drop 4 bars off.
+
+![Building](drums-building.png)
+
+**No samples**: No samples folder on the stick.
+
+![No samples](drums-no-samples.png)
+
 ## Mapping
 
 **Xone:K3**: config/xone-k3.toml: deck A's columns filled, deck B's outlined; unused pots and faders faint.

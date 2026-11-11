@@ -25,6 +25,7 @@
 //! hold Shift to send them to the other one.
 
 mod audio;
+mod drums;
 mod leds;
 #[cfg(feature = "link")]
 mod link;
@@ -56,6 +57,7 @@ use kdj_library::shared::Remote;
 use kdj_library::{anlz, library};
 use kdj_ui::Ui;
 use kdj_ui::browser::{self, Browser};
+use kdj_ui::drums::Drums;
 use kdj_ui::settings::{self, Settings};
 use kdj_ui::syncview::{DeckBeat, SyncView};
 use sdl2::event::Event;
@@ -89,6 +91,8 @@ struct Args {
     deck: Option<usize>,
     /// Only share this machine's library with the kdjs on the network.
     serve: bool,
+    /// Where the drum machine's samples are, instead of a stick's `samples` folder.
+    samples: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args> {
@@ -107,6 +111,7 @@ fn parse_args() -> Result<Args> {
         no_link: false,
         deck: None,
         serve: false,
+        samples: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -125,6 +130,7 @@ fn parse_args() -> Result<Args> {
             "--no-link" => a.no_link = true,
             "--serve" => a.serve = true,
             "--deck" => a.deck = Some(deck_letter(&value()?)?),
+            "--samples" => a.samples = Some(value()?.into()),
             s if s.starts_with("--") => return Err(anyhow!("unknown option {s}")),
             s => a.track = Some(s.into()),
         }
@@ -311,6 +317,8 @@ struct Slot {
     /// a load in progress is coming from: their sticks are in use.
     from: Option<net::Use>,
     fetching: Option<net::Use>,
+    /// The deck as a drum machine: its samples' names, the voice picked.
+    drums: Drums,
 }
 
 struct Pending {
@@ -425,6 +433,10 @@ struct App {
     /// tap), and what switching it said.
     wifi_shown: Option<bool>,
     wifi_said: (mpsc::Sender<String>, mpsc::Receiver<String>),
+    /// `--samples`: the drum machine's samples, instead of a stick's.
+    samples_dir: Option<PathBuf>,
+    /// Samples loading for a deck's drum machine.
+    samples: (mpsc::Sender<drums::Loaded>, mpsc::Receiver<drums::Loaded>),
 }
 
 impl App {
@@ -467,6 +479,8 @@ impl App {
             network: network::watch(),
             wifi_shown: None,
             wifi_said: mpsc::channel(),
+            samples_dir: args.samples.clone(),
+            samples: mpsc::channel(),
         }
     }
 
@@ -543,6 +557,7 @@ impl App {
                 b.open = false;
             }
             Action::SwitchDeck => self.set_focus((self.focus + 1) % self.slots.len()),
+            Action::Drums => self.toggle_drums(target),
             Action::Browse => {
                 b.open = !b.open;
                 if b.open {
@@ -658,6 +673,7 @@ impl App {
         let (first, shared) = self.net.as_ref().map_or((0, false), |net| (net.decks().start, !net.peers().is_empty()));
         for (j, s) in self.slots.iter_mut().enumerate() {
             let letter = net::letters(first + j..first + j + 1).chars().next().unwrap_or('A');
+            s.drums.letter = letter;
             s.ui.view.tag = (n > 1 || shared).then_some((letter, j == self.focus));
         }
     }
@@ -901,6 +917,8 @@ impl App {
         match loaded.track {
             Ok(t) => {
                 let t = Arc::new(t);
+                // A track loaded onto a drum machine makes it a deck again.
+                slot.deck.steps(kdj_engine::StepsCommand::Leave);
                 if slot.deck.load(Arc::clone(&t)).is_err() {
                     refuses_load(&slot.deck.snapshot()).unwrap_or(STOP_TO_LOAD).clone_into(&mut self.status);
                     return;
@@ -1020,6 +1038,7 @@ fn run() -> Result<()> {
         while let Ok(loaded) = load_rx.try_recv() {
             app.take_loaded(loaded);
         }
+        app.take_samples();
         frames.loaded |= app.settle_loads();
         AudioWatch::take_stats(&mut app, &mut audio, sample_rate);
         audio_watch.check(&mut app, &audio);
@@ -1323,6 +1342,7 @@ impl Screen {
                     pending: None,
                     from: None,
                     fetching: None,
+                    drums: Drums::default(),
                 })
             })
             .collect()
@@ -1528,7 +1548,8 @@ fn draw_decks(app: &mut App, snaps: &[Snapshot], size: (u32, u32), hud_text: &st
     for i in 0..n {
         let focused = i == app.focus;
         let other = (n > 1).then(|| &snaps[(i + 1) % n]);
-        let empty = app.slots[i].current.is_none();
+        let drums = snaps[i].steps.is_some();
+        let empty = app.slots[i].current.is_none() && !drums;
         let status = if focused && empty && app.status.is_empty() {
             "Tap here or press Tab to browse"
         } else if focused {
@@ -1536,15 +1557,21 @@ fn draw_decks(app: &mut App, snaps: &[Snapshot], size: (u32, u32), hud_text: &st
         } else {
             ""
         };
-        let overlay = match (focused, app.settings.open) {
-            (false, _) => kdj_ui::Overlay::None,
-            (true, true) => kdj_ui::Overlay::Settings(&mut app.settings),
-            (true, false) if !app.browser.open && app.sync_view.open => kdj_ui::Overlay::SyncView(&mut app.sync_view),
-            (true, false) => kdj_ui::Overlay::Browser(&mut app.browser),
+        let slot = &mut app.slots[i];
+        let overlay = if focused && app.settings.open {
+            kdj_ui::Overlay::Settings(&mut app.settings)
+        } else if focused && app.browser.open {
+            kdj_ui::Overlay::Browser(&mut app.browser)
+        } else if focused && app.sync_view.open {
+            kdj_ui::Overlay::SyncView(&mut app.sync_view)
+        } else if drums {
+            kdj_ui::Overlay::Drums(&mut slot.drums)
+        } else {
+            kdj_ui::Overlay::None
         };
         let hud = if i == 0 { hud_text } else { "" };
-        cpu += app.slots[i].ui.build(&snaps[i], other, overlay, status, hud);
-        app.slots[i].ui.draw_slot(size, i, n);
+        cpu += slot.ui.build(&snaps[i], other, overlay, status, hud);
+        slot.ui.draw_slot(size, i, n);
     }
     cpu
 }

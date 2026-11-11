@@ -116,6 +116,19 @@ impl Screen {
         write_png(path, w, h, &rgba)
     }
 
+    /// Render a deck that's a drum machine.
+    pub fn save_drums_png(
+        &mut self,
+        path: &Path,
+        drums: &mut kdj_ui::drums::Drums,
+        snap: &Snapshot,
+        status: &str,
+    ) -> Result<()> {
+        self.ui.build(snap, None, kdj_ui::Overlay::Drums(drums), status, "");
+        let (w, h, rgba) = self.ui.snapshot_rgba()?;
+        write_png(path, w, h, &rgba)
+    }
+
     /// Render the settings screen.
     pub fn save_settings_png(
         &mut self,
