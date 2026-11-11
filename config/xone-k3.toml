@@ -25,6 +25,17 @@
 #   │ encoder: turn browse, push open/load, hold back,    │
 #   │          SHIFT + push browser on/off (one per side) │
 #   └──────────────────────────┴──────────────────────────┘
+#
+# SHIFT + HOT CUE A–D: hot cues E–H.
+#
+# A side whose deck is the drum sequencer plays it instead: HOT CUE A–D
+# (SHIFT: E–H) hit voices 1–8 and pick one; CUE, ◀ NUDGE and NUDGE ▶ held
+# roll the picked voice in 1/16, 1/8 and 1/32; ◀ JUMP and JUMP ▶ pick the
+# voice above or below; FINE TEMPO turns its decay, its push mutes it; LOOP
+# SIZE sets a build's length, its push builds (again: off); PLAY starts and
+# stops the pattern. As the Shepard riser: FINE TEMPO turns how many bars an
+# octave takes, its push flips up and down; ◀ JUMP and JUMP ▶ send it down
+# and up; LOOP's push swaps saw and triangle; PLAY starts and stops it.
 
 [midi]
 port = "XONE:K3"
@@ -136,24 +147,28 @@ channel = 15
 deck = 0
 note = 36
 action = "HotCue1"
+shift = "HotCue5"
 
 [[midi.map]]
 channel = 15
 deck = 0
 note = 37
 action = "HotCue2"
+shift = "HotCue6"
 
 [[midi.map]]
 channel = 15
 deck = 0
 note = 32
 action = "HotCue3"
+shift = "HotCue7"
 
 [[midi.map]]
 channel = 15
 deck = 0
 note = 33
 action = "HotCue4"
+shift = "HotCue8"
 
 # a tap: a ~10 ms push, like flicking a jog wheel; held: keeps pushing.
 # On SYNC the deck stays where it's pushed (SYNC again lines it back up).
@@ -282,24 +297,28 @@ channel = 15
 deck = 1
 note = 38
 action = "HotCue1"
+shift = "HotCue5"
 
 [[midi.map]]
 channel = 15
 deck = 1
 note = 39
 action = "HotCue2"
+shift = "HotCue6"
 
 [[midi.map]]
 channel = 15
 deck = 1
 note = 34
 action = "HotCue3"
+shift = "HotCue7"
 
 [[midi.map]]
 channel = 15
 deck = 1
 note = 35
 action = "HotCue4"
+shift = "HotCue8"
 
 [[midi.map]]
 channel = 15

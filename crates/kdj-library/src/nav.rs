@@ -1,5 +1,8 @@
-//! What's inside what: sources, then "All tracks" and playlist folders, then
-//! tracks. UI-agnostic; the browser draws whatever this lists.
+//! What's inside what: the home menu, then sources, then "All tracks" and
+//! playlist folders, then tracks.
+//!
+//! The home menu holds the drive, and the drum sequencer and Shepard riser
+//! a deck can be instead. UI-agnostic; the browser draws whatever this lists.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -7,6 +10,12 @@ use crate::library::{Entry, Library};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Node {
+    /// The top: the drive's tracks, the drum sequencer, the Shepard riser.
+    Home,
+    /// Make the deck a drum sequencer; nothing inside.
+    Drums,
+    /// Make the deck a Shepard riser; nothing inside.
+    Shepard,
     /// Every connected source (collection, USB sticks).
     Sources,
     Source(usize),
@@ -28,7 +37,7 @@ pub enum Listing<'a> {
     Track(&'a Entry),
 }
 
-/// Where browsing starts: straight into the only source if there's one.
+/// Where browsing tracks starts: straight into the only source if there's one.
 #[must_use]
 pub const fn root(libs: &[Library]) -> Node {
     if libs.len() == 1 { Node::Source(0) } else { Node::Sources }
@@ -36,7 +45,10 @@ pub const fn root(libs: &[Library]) -> Node {
 
 pub fn title(libs: &[Library], node: Node) -> String {
     match node {
-        Node::Sources => "Sources".into(),
+        Node::Home => "kdj".into(),
+        Node::Drums => "Drum sequencer".into(),
+        Node::Shepard => "Shepard".into(),
+        Node::Sources => "Drives".into(),
         Node::Source(s) => libs.get(s).map_or_else(String::new, |l| l.source.name.clone()),
         Node::All(_) => "All tracks".into(),
         Node::Playlist(s, id) => libs
@@ -51,6 +63,18 @@ pub fn title(libs: &[Library], node: Node) -> String {
 pub fn children(libs: &[Library], node: Node) -> Vec<(Node, Listing<'_>)> {
     let folder = |name: &str, n: usize| Listing::Folder { name: name.to_owned(), detail: plural(n, "track") };
     match node {
+        Node::Home => {
+            let drive = match libs {
+                [] => Listing::Folder { name: "Drive".into(), detail: "no stick".into() },
+                [one] => folder(&one.source.name, one.entries.len()),
+                many => Listing::Folder { name: "Drives".into(), detail: plural(many.len(), "drive") },
+            };
+            vec![
+                (root(libs), drive),
+                (Node::Drums, Listing::Folder { name: "Drum sequencer".into(), detail: "8 samples · 16 steps".into() }),
+                (Node::Shepard, Listing::Folder { name: "Shepard".into(), detail: "endless riser".into() }),
+            ]
+        }
         Node::Sources => {
             libs.iter().enumerate().map(|(s, l)| (Node::Source(s), folder(&l.source.name, l.entries.len()))).collect()
         }
@@ -76,7 +100,7 @@ pub fn children(libs: &[Library], node: Node) -> Vec<(Node, Listing<'_>)> {
                 None => Vec::new(),
             }
         }
-        Node::Track(..) => Vec::new(),
+        Node::Drums | Node::Shepard | Node::Track(..) => Vec::new(),
     }
 }
 
@@ -106,7 +130,7 @@ pub fn missing(libs: &[Library], node: Node) -> usize {
         Node::Playlist(s, id) => {
             libs.get(s).and_then(|l| l.playlists.iter().find(|p| p.id == id)).map_or(0, |p| p.missing)
         }
-        Node::Sources | Node::Track(..) => 0,
+        Node::Home | Node::Drums | Node::Shepard | Node::Sources | Node::Track(..) => 0,
     }
 }
 

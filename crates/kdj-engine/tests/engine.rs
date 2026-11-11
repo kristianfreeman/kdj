@@ -9,7 +9,7 @@ use kdj_engine::analysis::{self, synth::SynthSpec};
 use kdj_engine::steps::{Hit, Sample};
 use kdj_engine::track::{GridSource, HOT_CUES, Waveform};
 use kdj_engine::{
-    Action, BeatGrid, Edge, Engine, EngineConfig, EngineHandle, InputSender, Mode, ShepardCommand, Snapshot,
+    Action, BeatGrid, Edge, Engine, EngineConfig, EngineHandle, Follow, InputSender, Mode, ShepardCommand, Snapshot,
     StepsCommand, Track,
 };
 
@@ -554,4 +554,42 @@ fn a_deck_becomes_a_shepard_riser_and_back() {
     assert_eq!((s.mode, s.shepard), (Mode::Track, None));
     rig.run_secs(0.1);
     assert!(loudest(&rig.out) < 1e-6, "faded out");
+}
+
+#[test]
+fn the_drums_play_on_the_beat_of_the_deck_they_follow() {
+    use kdj_engine::sync::Timeline;
+    let mut rig = Rig::new(true);
+    rig.handle.steps(StepsCommand::Enter);
+    let mut click = vec![0.0; 64];
+    click[..2].fill(1.0);
+    rig.handle.steps(StepsCommand::Sample(0, Some(Arc::new(Sample::new("click".into(), click)))));
+    for step in 0..16 {
+        rig.handle.steps(StepsCommand::Set { voice: 0, step, hit: Hit::Accent });
+    }
+    // The timeline at 120; the deck followed plays at 128, 10.1 beats in when
+    // the timeline was at 0.
+    let ratio = 128.0 / 120.0;
+    rig.handle.follow(Follow { beat: 10.1, link_beat: 0.0, ratio });
+    rig.handle.send(Action::PlayPause, Edge::Press);
+    let per_frame = 120.0 / 60.0 / f64::from(SR);
+    let mut onsets = Vec::new();
+    for b in 0..1500 {
+        let first = b * BLOCK;
+        rig.engine.set_timeline(Some(Timeline { bpm: 120.0, beat: as_f64(first) * per_frame, peers: None }));
+        let (engine, out) = (&mut rig.engine, &mut rig.out);
+        assert_no_alloc(|| engine.process(out));
+        for (i, f) in rig.out.as_chunks::<2>().0.iter().enumerate() {
+            if f[0] > 0.99 {
+                onsets.push(first + i);
+            }
+        }
+    }
+    assert!(onsets.len() > 20, "{}", onsets.len());
+    for &frame in &onsets {
+        // The followed deck's beat there falls on a sixteenth.
+        let beat = (as_f64(frame) * per_frame).mul_add(ratio, 10.1);
+        let off = beat.mul_add(4.0, -(beat * 4.0).round()).abs() / 4.0;
+        assert!(off * 60.0 / 128.0 * f64::from(SR) < 1.0, "frame {frame}: {off} beats off a sixteenth");
+    }
 }

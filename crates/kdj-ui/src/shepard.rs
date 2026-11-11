@@ -46,21 +46,23 @@ const BAR_NAMES: [&str; BARS.len()] = ["1", "2", "4", "8"];
 pub struct ShepardScreen {
     /// The deck's letter.
     pub letter: char,
+    /// The deck it keeps time with, if any (else Link's timeline).
+    pub follow: Option<char>,
     text: String,
 }
 
 impl ShepardScreen {
-    /// Draw the whole screen. `bpm`: the timeline's tempo.
-    pub fn draw(&mut self, f: &mut Frame, atlas: &Atlas, v: &ShepardView, bpm: Option<f64>, status: &str) {
+    /// Draw the whole screen.
+    pub fn draw(&mut self, f: &mut Frame, atlas: &Atlas, v: &ShepardView, status: &str) {
         f.rect(0.0, 0.0, WIDTH, HEIGHT, BG);
-        self.header(f, atlas, v, bpm, status);
+        self.header(f, atlas, v, status);
         figure(f, v);
         self.controls(f, atlas, v);
     }
 
-    fn header(&mut self, f: &mut Frame, atlas: &Atlas, v: &ShepardView, bpm: Option<f64>, status: &str) {
+    fn header(&mut self, f: &mut Frame, atlas: &Atlas, v: &ShepardView, status: &str) {
         back_chevron(f, LEFT, HEAD_H / 2.0);
-        f.touch.add([0.0, 0.0, 150.0, HEAD_H], Target::Action(Action::Shepard));
+        f.touch.add([0.0, 0.0, 150.0, HEAD_H], Target::Action(Action::BrowseBack));
         f.outline([40.0, 9.0, 26.0, 26.0], 2.0, FG);
         self.text.clear();
         self.text.push(self.letter);
@@ -68,8 +70,11 @@ impl ShepardScreen {
         let mut x = 78.0;
         x += atlas.draw(f, Style::Body, x, 28.0, Align::Left, "Shepard", FG) + 20.0;
         self.text.clear();
-        if let Some(bpm) = bpm {
-            let _ = write!(self.text, "{bpm:.2} BPM   ");
+        if v.bpm > 0.0 {
+            let _ = write!(self.text, "{:.2} BPM   ", v.bpm);
+        }
+        if let Some(d) = self.follow {
+            let _ = write!(self.text, "with {d}   ");
         }
         let beat = v.beat.max(0.0);
         let _ = write!(self.text, "bar {}.{}", whole(beat / 4.0) + 1, whole(beat.rem_euclid(4.0)) + 1);
@@ -201,11 +206,11 @@ mod tests {
         let mut frame = Frame::default();
         let mut screen = ShepardScreen { letter: 'B', ..ShepardScreen::default() };
         let view = kdj_engine::shepard::Shepard::new(48_000).view();
-        screen.draw(&mut frame, &atlas, &view, Some(126.0), "");
+        screen.draw(&mut frame, &atlas, &view, "");
         let targets: Vec<Target> = frame.touch.iter().collect();
         for t in [Target::Rising(true), Target::Rising(false), Target::Bars(3), Target::Wave(1)] {
             assert!(targets.contains(&t), "{t:?}");
         }
-        assert!(targets.contains(&Target::Action(Action::Shepard)));
+        assert!(targets.contains(&Target::Action(Action::BrowseBack)));
     }
 }

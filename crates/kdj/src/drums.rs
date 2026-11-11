@@ -12,8 +12,8 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
-use kdj_engine::steps::{BUILDS, DECAYS, Envelope, ROLLS, Sample, VOICES};
-use kdj_engine::{Mode, StepsCommand};
+use kdj_engine::steps::{BUILDS, ROLLS, Sample, VOICES};
+use kdj_engine::{Follow, Mode, StepsCommand};
 use kdj_library::library;
 use kdj_ui::touch::Target;
 
@@ -110,6 +110,48 @@ fn fetch(addr: SocketAddr, sample_rate: u32) -> Option<Vec<Result<Sample, String
 }
 
 impl App {
+    /// Keep every drum machine and riser here in time with a track playing
+    /// on another deck, here or on another kdj: the MASTER if it's playing,
+    /// else the first playing. With none playing they carry on from the last.
+    pub fn keep_time(&mut self) {
+        let first = self.net.as_ref().map_or(0, |n| n.decks().start);
+        let stamps = self.net.as_ref().map_or_else(Vec::new, |n| n.beats_elsewhere());
+        let snaps: Vec<_> = self.slots.iter_mut().map(|s| s.deck.snapshot()).collect();
+        let letter = |i: usize| char::from(b'A' + u8::try_from(i.min(25)).unwrap_or(0));
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            let me = &snaps[i];
+            if me.mode == Mode::Track {
+                continue;
+            }
+            let Some(link_bpm) = me.link_bpm.filter(|b| *b > 0.0) else { continue };
+            let here = snaps.iter().enumerate().filter(|&(j, s)| j != i && s.playing && s.mode == Mode::Track);
+            let here = here.map(|(j, s)| {
+                let f = s.link_beat.map(|lb| Follow {
+                    beat: s.grid.beat_at(s.pos),
+                    link_beat: lb,
+                    ratio: s.bpm() / link_bpm,
+                });
+                (s.sync == kdj_engine::sync::SyncMode::Lead, letter(first + j), f)
+            });
+            let elsewhere = stamps.iter().filter(|s| s.playing).map(|s| {
+                (
+                    false,
+                    letter(usize::from(s.deck)),
+                    Some(Follow { beat: s.beat, link_beat: s.link_beat, ratio: s.bpm / link_bpm }),
+                )
+            });
+            let pick = here
+                .chain(elsewhere)
+                .filter_map(|(m, l, f)| Some((m, l, f?)))
+                .max_by_key(|(m, l, _)| (*m, std::cmp::Reverse(*l)));
+            if let Some((_, l, f)) = pick {
+                slot.deck.follow(f);
+                slot.drums.follow = Some(l);
+                slot.shepard.follow = Some(l);
+            }
+        }
+    }
+
     /// Make deck `target` a drum machine, or a track player again. The
     /// first time, its samples load from the stick.
     pub fn toggle_drums(&mut self, target: usize) {
@@ -170,29 +212,21 @@ impl App {
     /// A touch on the steps screen of deck `deck` went down.
     pub fn drums_down(&mut self, deck: usize, target: Target) {
         let Some(slot) = self.slots.get_mut(deck) else { return };
-        let sel = slot.drums.selected;
         let command = match target {
             Target::Step(voice, step) => {
-                slot.drums.selected = voice;
+                slot.deck.steps(StepsCommand::Select(voice));
                 StepsCommand::Cycle { voice, step }
             }
-            Target::Voice(voice) => {
-                slot.drums.selected = voice;
-                return;
-            }
+            Target::Voice(voice) => StepsCommand::Select(voice),
             Target::Mute(voice) => StepsCommand::ToggleMute(voice),
-            Target::Decay(i) => {
-                let Some(&decay) = DECAYS.get(i) else { return };
-                slot.drums.decay[sel] = i;
-                StepsCommand::Envelope(sel, Envelope { attack: 0.0, decay })
-            }
+            Target::Decay(i) => StepsCommand::Decay(i),
             Target::Roll(i) => {
                 let Some(&every) = ROLLS.get(i) else { return };
-                StepsCommand::Roll(Some((sel, every)))
+                StepsCommand::Roll(Some(every))
             }
             Target::Build(i) => {
                 let Some(&bars) = BUILDS.get(i) else { return };
-                StepsCommand::Build { voice: sel, bars }
+                StepsCommand::Build(bars)
             }
             _ => return,
         };

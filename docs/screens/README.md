@@ -102,6 +102,14 @@ Every screen of the deck at the panel's own 800×480, drawn by the real UI code 
 
 ![Deep path](browser-deep-path.png)
 
+**Home**: The top: the drive, the drum sequencer, the Shepard riser.
+
+![Home](browser-home.png)
+
+**Home, no stick**: The drum sequencer and riser need no stick here.
+
+![Home, no stick](browser-home-no-stick.png)
+
 **Reading the library**: Right after start, or a stick going in.
 
 ![Reading the library](browser-reading-the-library.png)

@@ -104,12 +104,12 @@ impl Ui {
             }
             Overlay::Drums(d) if let Some(steps) = &snap.steps => {
                 self.scene.frame.clear();
-                d.draw(&mut self.scene.frame, &self.atlas, steps, snap.link_bpm, status);
+                d.draw(&mut self.scene.frame, &self.atlas, steps, status);
                 return t.elapsed();
             }
             Overlay::Shepard(s) if let Some(view) = &snap.shepard => {
                 self.scene.frame.clear();
-                s.draw(&mut self.scene.frame, &self.atlas, view, snap.link_bpm, status);
+                s.draw(&mut self.scene.frame, &self.atlas, view, status);
                 return t.elapsed();
             }
             _ => {}

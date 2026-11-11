@@ -56,20 +56,18 @@ const BUILD_NAMES: [&str; BUILDS.len()] = ["4", "8", "16"];
 pub struct Drums {
     /// Each voice's sample, by name; empty for none.
     pub names: [String; VOICES],
-    /// The voice the bottom strip is about.
-    pub selected: usize,
-    /// Each voice's decay, as an index into `DECAYS`.
-    pub decay: [usize; VOICES],
     /// The deck's letter.
     pub letter: char,
+    /// The deck it keeps time with, if any (else Link's timeline).
+    pub follow: Option<char>,
     text: String,
 }
 
 impl Drums {
-    /// Draw the whole screen. `bpm`: the timeline's tempo, which the pattern plays at.
-    pub fn draw(&mut self, f: &mut Frame, atlas: &Atlas, v: &StepsView, bpm: Option<f64>, status: &str) {
+    /// Draw the whole screen.
+    pub fn draw(&mut self, f: &mut Frame, atlas: &Atlas, v: &StepsView, status: &str) {
         f.rect(0.0, 0.0, WIDTH, crate::scene::HEIGHT, BG);
-        self.header(f, atlas, v, bpm, status);
+        self.header(f, atlas, v, status);
         self.ruler(f, atlas, v);
         for voice in 0..VOICES {
             self.row(f, atlas, v, voice);
@@ -77,9 +75,9 @@ impl Drums {
         self.strip(f, atlas, v);
     }
 
-    fn header(&mut self, f: &mut Frame, atlas: &Atlas, v: &StepsView, bpm: Option<f64>, status: &str) {
+    fn header(&mut self, f: &mut Frame, atlas: &Atlas, v: &StepsView, status: &str) {
         back_chevron(f, LEFT, HEAD_H / 2.0);
-        f.touch.add([0.0, 0.0, 130.0, HEAD_H], Target::Action(Action::Drums));
+        f.touch.add([0.0, 0.0, 130.0, HEAD_H], Target::Action(Action::BrowseBack));
         f.outline([40.0, 9.0, 26.0, 26.0], 2.0, FG);
         self.text.clear();
         self.text.push(self.letter);
@@ -87,8 +85,11 @@ impl Drums {
         let mut x = 78.0;
         x += atlas.draw(f, Style::Body, x, 28.0, Align::Left, "Drums", FG) + 20.0;
         self.text.clear();
-        if let Some(bpm) = bpm {
-            let _ = write!(self.text, "{bpm:.2} BPM   ");
+        if v.bpm > 0.0 {
+            let _ = write!(self.text, "{:.2} BPM   ", v.bpm);
+        }
+        if let Some(d) = self.follow {
+            let _ = write!(self.text, "with {d}   ");
         }
         // Bars and beats from 1, like a sequencer counts them.
         let beat = v.beat.max(0.0);
@@ -128,7 +129,7 @@ impl Drums {
     fn row(&self, f: &mut Frame, atlas: &Atlas, view: &StepsView, voice: usize) {
         let top = row_y(voice);
         let muted = view.muted & (1 << voice) != 0;
-        let selected = voice == self.selected;
+        let selected = voice == view.selected;
         let name = self.names.get(voice).map_or("", String::as_str);
         let label = [LEFT, top, LABEL_W, ROW_H];
         if selected {
@@ -185,7 +186,7 @@ impl Drums {
     /// The highlighted voice: its name, decay, and a roll or build on it.
     fn strip(&mut self, f: &mut Frame, atlas: &Atlas, v: &StepsView) {
         f.rect(0.0, STRIP_Y - 2.0, WIDTH, 1.0, FAINT);
-        let sel = self.selected;
+        let sel = v.selected;
         let name = self.names.get(sel).map_or("", String::as_str);
         let name = if name.is_empty() { "empty" } else { name };
         atlas.draw_clipped(f, Style::Body, LEFT, 426.0, 150.0, name, FG);
@@ -193,7 +194,7 @@ impl Drums {
         let _ = write!(self.text, "voice {}", sel + 1);
         atlas.draw(f, Style::Label, LEFT, 448.0, Align::Left, &self.text, DIM);
 
-        let decay = self.decay.get(sel).copied().unwrap_or(0);
+        let decay = v.decay.get(sel).copied().unwrap_or(0);
         atlas.draw(f, Style::Label, 180.0, 404.0, Align::Left, "DECAY", DIM);
         for (i, label) in DECAY_NAMES.iter().enumerate() {
             let rect = [index_f32(i).mul_add(56.0, 180.0), BUTTON_Y, 52.0, BUTTON_H];
@@ -214,6 +215,10 @@ impl Drums {
             let rect = [index_f32(i).mul_add(62.0, 600.0), BUTTON_Y, 58.0, BUTTON_H];
             let bars = f64::from(BUILDS[i]) * 4.0;
             let on = v.build.is_some_and(|b| b.voice == sel && (b.to - b.from - bars).abs() < 1e-9);
+            // With no build on, the length the K3's push builds, outlined in amber.
+            if i == v.build_length && v.build.is_none() {
+                f.outline([rect[0] - 3.0, rect[1] - 3.0, rect[2] + 6.0, rect[3] + 6.0], 1.5, AMBER);
+            }
             button(f, atlas, rect, label, on);
             f.touch.add(rect, Target::Build(i));
         }
@@ -282,9 +287,9 @@ mod tests {
         let mut frame = Frame::default();
         let mut drums = Drums { letter: 'B', ..Drums::default() };
         let view = kdj_engine::steps::Steps::new(48_000).view();
-        drums.draw(&mut frame, &atlas, &view, Some(126.0), "");
+        drums.draw(&mut frame, &atlas, &view, "");
         let (across, down) = (step_x(5) + CELL / 2.0, row_y(2) + ROW_H / 2.0);
         assert_eq!(frame.touch.hit(across, down).map(|h| h.target), Some(Target::Step(2, 5)));
-        assert_eq!(frame.touch.hit(10.0, 10.0).map(|h| h.target), Some(Target::Action(Action::Drums)));
+        assert_eq!(frame.touch.hit(10.0, 10.0).map(|h| h.target), Some(Target::Action(Action::BrowseBack)));
     }
 }

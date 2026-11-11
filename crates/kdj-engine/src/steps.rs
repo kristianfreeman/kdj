@@ -33,6 +33,9 @@ const TICKS_PER_STEP: i64 = 2;
 const TICKS_PER_BAR: i64 = 32;
 /// Beats in a bar.
 const BAR: f64 = 4.0;
+/// Ticks a clock may step forward between blocks and still have them all
+/// played: a sixteenth.
+const MAX_SKIP: i64 = 2;
 /// A hit that cuts off the one before it fades that one out over this many
 /// frames (~1.3 ms at 48 kHz), so it never clicks.
 const FADE: usize = 64;
@@ -329,8 +332,16 @@ pub struct StepsView {
     pub step: Option<usize>,
     pub roll: Option<Roll>,
     pub build: Option<Build>,
-    /// The timeline's beat, as of the last block.
+    /// The beat it plays on (the followed deck's, or the timeline's), as of the last block.
     pub beat: f64,
+    /// The tempo it plays at.
+    pub bpm: f64,
+    /// The voice picked: the one the decay, rolls and builds are for.
+    pub selected: usize,
+    /// Each voice's decay, as an index into `DECAYS`.
+    pub decay: [usize; VOICES],
+    /// The next build's length, as an index into `BUILDS`.
+    pub build_length: usize,
 }
 
 #[derive(Debug)]
@@ -345,9 +356,13 @@ pub struct Steps {
     /// The last tick played, so a block that starts on one doesn't play it twice.
     last_tick: Option<i64>,
     step: Option<usize>,
-    /// The timeline's beat at the start of the last block.
+    /// The beat and tempo at the start of the last block.
     beat: f64,
+    bpm: f64,
     sample_rate: f64,
+    selected: usize,
+    decay: [usize; VOICES],
+    build_length: usize,
 }
 
 impl Steps {
@@ -363,7 +378,11 @@ impl Steps {
             last_tick: None,
             step: None,
             beat: 0.0,
+            bpm: 0.0,
             sample_rate: f64::from(sample_rate),
+            selected: 0,
+            decay: [0; VOICES],
+            build_length: 1,
         }
     }
 
@@ -371,7 +390,7 @@ impl Steps {
     /// from the timeline's `beat` at `bpm`.
     pub fn render(&mut self, out: &mut [f32], beat: f64, bpm: f64) {
         out.fill(0.0);
-        self.beat = beat;
+        (self.beat, self.bpm) = (beat, bpm);
         let frames = out.len() / 2;
         let per_frame = bpm / 60.0 / self.sample_rate;
         if !(per_frame.is_finite() && per_frame > 0.0 && beat.is_finite()) {
@@ -380,7 +399,13 @@ impl Steps {
         }
         let end = frames_f64(frames).mul_add(per_frame, beat);
         let mut at = 0;
-        for tick in ticks_at(beat)..ticks_at(end) {
+        // A clock that steps a little forward between blocks (a followed
+        // deck's beat trimmed) would skip a tick: play it at the start instead.
+        let first = ticks_at(beat);
+        let first = self
+            .last_tick
+            .map_or(first, |last| if (first - MAX_SKIP..first).contains(&last) { last + 1 } else { first });
+        for tick in first..ticks_at(end) {
             let frame = frame_of(tick_beat(tick), beat, per_frame).min(frames);
             self.mix(&mut out[at * 2..frame * 2]);
             at = frame;
@@ -529,6 +554,60 @@ impl Steps {
         self.roll = None;
     }
 
+    /// Pick a voice: the one the decay, rolls and builds are for.
+    pub const fn select(&mut self, voice: usize) {
+        if voice < VOICES {
+            self.selected = voice;
+        }
+    }
+
+    /// Pick the voice `by` rows down (up if negative), stopping at the ends.
+    pub fn select_by(&mut self, by: isize) {
+        self.selected = self.selected.saturating_add_signed(by).min(VOICES - 1);
+    }
+
+    /// The picked voice's decay: one of `DECAYS`, by index.
+    pub fn set_decay(&mut self, index: usize) {
+        let Some(&decay) = DECAYS.get(index) else { return };
+        self.decay[self.selected] = index;
+        self.set_envelope(self.selected, Envelope { attack: 0.0, decay });
+    }
+
+    /// The picked voice's decay `by` steps shorter (longer if negative).
+    pub fn decay_by(&mut self, by: isize) {
+        self.set_decay(self.decay[self.selected].saturating_add_signed(by).min(DECAYS.len() - 1));
+    }
+
+    /// The next build's length `by` steps longer (shorter if negative).
+    pub fn build_length_by(&mut self, by: isize) {
+        self.build_length = self.build_length.saturating_add_signed(by).min(BUILDS.len() - 1);
+    }
+
+    /// Mute or unmute the picked voice.
+    pub fn toggle_mute_selected(&mut self) {
+        self.toggle_mute(self.selected);
+    }
+
+    /// Hit `voice` now, at full, as a pad would; it becomes the one picked.
+    pub fn hit(&mut self, voice: usize) {
+        if let Some(v) = self.voices.get_mut(voice) {
+            v.trigger(1.0);
+            self.selected = voice;
+        }
+    }
+
+    /// Roll the picked voice every `every` beats while held.
+    pub fn roll_selected(&mut self, every: f64) {
+        self.hold_roll(self.selected, every);
+    }
+
+    /// Build on the picked voice, over `bars` (or, with None, the length
+    /// set); again while one's on calls it off.
+    pub fn build_selected(&mut self, bars: Option<u32>) {
+        let bars = bars.or_else(|| BUILDS.get(self.build_length).copied()).unwrap_or(8);
+        self.build(self.selected, bars);
+    }
+
     /// Build on `voice` over `bars`, from the next bar line; the drop is the
     /// downbeat after. Again while one's on calls it off.
     pub fn build(&mut self, voice: usize, bars: u32) {
@@ -554,6 +633,10 @@ impl Steps {
             roll: self.roll,
             build: self.build,
             beat: self.beat,
+            bpm: self.bpm,
+            selected: self.selected,
+            decay: self.decay,
+            build_length: self.build_length,
         }
     }
 }
@@ -724,6 +807,28 @@ mod tests {
         assert!(env.gain(240, sr).is_some_and(|g| (g - 0.451_25).abs() < 1e-3));
         assert_eq!(env.gain(4800, sr), None);
         assert_eq!(Envelope::default().gain(1_000_000, sr), Some(1.0));
+    }
+
+    #[test]
+    fn a_clock_stepping_forward_a_little_still_plays_every_step() {
+        let mut s = Steps::new(SR);
+        s.set_sample(0, Some(click()));
+        for step in 0..STEPS {
+            s.set(0, step, Hit::On);
+        }
+        s.play();
+        let mut out = vec![0.0; BLOCK * 2];
+        let mut hits = 0;
+        let per_block = 120.0 / 60.0 / f64::from(SR) * frames_f64(BLOCK);
+        let mut beat = 0.0;
+        for i in 0..2000 {
+            s.render(&mut out, beat, BPM);
+            hits += out.as_chunks::<2>().0.iter().filter(|f| f[0] != 0.0).count();
+            // Every so often the clock is trimmed a fraction of a step ahead.
+            beat += per_block + if i % 50 == 49 { 0.07 } else { 0.0 };
+        }
+        let sixteenths = (beat * 4.0).floor();
+        assert!((f64::from(u32::try_from(hits).unwrap_or(0)) - sixteenths).abs() <= 1.0, "{hits} of {sixteenths}");
     }
 
     #[test]

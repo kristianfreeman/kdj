@@ -19,6 +19,8 @@ pub mod sync;
 pub mod track;
 
 pub use action::{Action, Edge};
-pub use engine::{Engine, EngineConfig, EngineHandle, InputSender, Lead, Mode, ShepardCommand, Snapshot, StepsCommand};
+pub use engine::{
+    Engine, EngineConfig, EngineHandle, Follow, InputSender, Lead, Mode, ShepardCommand, Snapshot, StepsCommand,
+};
 pub use grid::BeatGrid;
 pub use track::Track;

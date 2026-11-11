@@ -551,6 +551,7 @@ impl App {
         if self.settings.open && self.settings_key(a) {
             return;
         }
+        let idle = self.idle(target);
         let b = &mut self.browser;
         match a {
             Action::ZoomIn => self.slots[target].ui.zoom(false),
@@ -563,6 +564,9 @@ impl App {
             Action::SwitchDeck => self.set_focus((self.focus + 1) % self.slots.len()),
             Action::Drums => self.toggle_drums(target),
             Action::Shepard => self.toggle_shepard(target),
+            // Closing the browser leaves an empty deck nothing to show: it stays
+            // on the home menu.
+            Action::Browse if b.open && idle => {}
             Action::Browse => {
                 b.open = !b.open;
                 if b.open {
@@ -588,12 +592,17 @@ impl App {
             Action::BrowseBack => {
                 if b.pop() {
                     self.nav.pop();
-                } else {
+                } else if !idle {
                     b.open = false;
                 }
             }
             _ => {}
         }
+    }
+
+    /// Deck `i` has nothing on it: no track, and not a drum machine or riser.
+    fn idle(&mut self, i: usize) -> bool {
+        self.slots.get_mut(i).is_some_and(|s| s.current.is_none() && s.deck.snapshot().mode == kdj_engine::Mode::Track)
     }
 
     fn open_browser(&mut self) {
@@ -863,6 +872,23 @@ impl App {
                 load_in_background(job, self.sample_rate, self.load_tx.clone());
             }
             (Node::Track(..), None) => {}
+            // The deck becomes one: from the home menu, like loading it.
+            (Node::Drums, deck) => {
+                let deck = deck.unwrap_or(self.focus);
+                if self.slots[deck].deck.snapshot().mode == kdj_engine::Mode::Steps {
+                    self.browser.open = false;
+                } else {
+                    self.toggle_drums(deck);
+                }
+            }
+            (Node::Shepard, deck) => {
+                let deck = deck.unwrap_or(self.focus);
+                if self.slots[deck].deck.snapshot().mode == kdj_engine::Mode::Shepard {
+                    self.browser.open = false;
+                } else {
+                    self.toggle_shepard(deck);
+                }
+            }
             (folder, _) => {
                 let (level, nodes) = browser::level_for(&self.libs, folder);
                 self.browser.push(level);
@@ -903,14 +929,10 @@ impl App {
         self.browse_from_the_top();
     }
 
-    /// Back to the browser's top level, for a changed list of sources.
+    /// Back to the browser's top level (the home menu), for a changed list
+    /// of sources.
     fn browse_from_the_top(&mut self) {
-        if self.libs.is_empty() {
-            self.browser.clear();
-            self.nav.clear();
-            return;
-        }
-        let (level, nodes) = browser::level_for(&self.libs, nav::root(&self.libs));
+        let (level, nodes) = browser::level_for(&self.libs, Node::Home);
         self.browser.reset(level);
         self.nav = vec![nodes];
     }
@@ -1039,6 +1061,7 @@ fn run() -> Result<()> {
         app.follow_network();
         app.follow_keys();
         app.follow_beats();
+        app.keep_time();
         if let Ok(scan) = scan_rx.try_recv() {
             app.take_libraries(scan);
         }

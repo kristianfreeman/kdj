@@ -81,6 +81,9 @@ pub fn has_state(action: Action) -> bool {
 /// has nothing to show.
 #[must_use]
 pub fn lit(action: Action, s: &Snapshot) -> Option<bool> {
+    if let Some(on) = generator_lit(action, s) {
+        return Some(on);
+    }
     if let Some(i) = action.hot_cue_index() {
         return Some(s.hot_cues.get(i).is_some_and(Option::is_some));
     }
@@ -104,6 +107,28 @@ pub fn lit(action: Action, s: &Snapshot) -> Option<bool> {
         Action::TempoRange => s.wide_range,
         _ => return None,
     })
+}
+
+/// A deck that's a drum machine or riser lights its own way: PLAY flashes
+/// on its beats while it runs, a pad is lit while its voice has a sample and
+/// isn't muted, CUE while a roll's held, the loop push while a build's on.
+/// What means nothing to it is dark. None for a track deck.
+fn generator_lit(action: Action, s: &Snapshot) -> Option<bool> {
+    let flash = |beat: f64, running: bool| running && beat - beat.floor() < 0.25;
+    if let Some(v) = &s.steps {
+        if let Some(i) = action.hot_cue_index() {
+            let bit = 1u8.checked_shl(u32::try_from(i).ok()?).unwrap_or(0);
+            return Some(v.loaded & bit != 0 && v.muted & bit == 0);
+        }
+        return Some(match action {
+            Action::PlayPause => flash(v.beat, v.running),
+            Action::Cue => v.roll.is_some(),
+            Action::LoopToggle => v.build.is_some(),
+            _ => false,
+        });
+    }
+    let v = s.shepard.as_ref()?;
+    Some(action == Action::PlayPause && flash(v.beat, v.running))
 }
 
 #[cfg(test)]

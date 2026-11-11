@@ -43,8 +43,10 @@ pub struct ShepardView {
     /// Bars an octave takes.
     pub bars: u32,
     pub wave: Wave,
-    /// The timeline's beat as of the last block.
+    /// The beat it plays on (the followed deck's, or the timeline's), as of the last block.
     pub beat: f64,
+    /// The tempo it plays at.
+    pub bpm: f64,
 }
 
 impl ShepardView {
@@ -82,6 +84,7 @@ pub struct Shepard {
     /// 0 silent to 1 full, moving towards `running`.
     level: f64,
     beat: f64,
+    bpm: f64,
     sample_rate: f64,
 }
 
@@ -97,6 +100,7 @@ impl Shepard {
             phases: [0.0; TONES],
             level: 0.0,
             beat: 0.0,
+            bpm: 0.0,
             sample_rate: f64::from(sample_rate),
         }
     }
@@ -105,7 +109,7 @@ impl Shepard {
     /// timeline's `beat` at `bpm`. Silent and nearly free while stopped.
     pub fn render(&mut self, out: &mut [f32], beat: f64, bpm: f64) {
         out.fill(0.0);
-        self.beat = beat;
+        (self.beat, self.bpm) = (beat, bpm);
         if self.start_at.is_some_and(|s| beat >= s - 1e-9) {
             self.start_at = None;
             self.running = true;
@@ -162,6 +166,13 @@ impl Shepard {
         }
     }
 
+    /// An octave `by` steps of `BARS` longer (shorter if negative).
+    pub fn bars_by(&mut self, by: isize) {
+        let at = BARS.iter().position(|&b| b == self.bars).unwrap_or(1);
+        let to = at.saturating_add_signed(by).min(BARS.len() - 1);
+        self.bars = BARS[to];
+    }
+
     pub const fn set_wave(&mut self, wave: Wave) {
         self.wave = wave;
     }
@@ -175,6 +186,7 @@ impl Shepard {
             bars: self.bars,
             wave: self.wave,
             beat: self.beat,
+            bpm: self.bpm,
         }
     }
 }

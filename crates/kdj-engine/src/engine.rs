@@ -146,6 +146,31 @@ pub enum Command {
     Needle(f64),
     Steps(StepsCommand),
     Shepard(ShepardCommand),
+    /// Play the drum machine and riser in time with this deck's beat.
+    Follow(Follow),
+}
+
+/// A playing deck the generators (drum machine, riser) keep time with, on
+/// this kdj or another: where its beat was against the shared timeline's.
+///
+/// The engine carries it on from there, block by block, so a newer one
+/// only trims it; with none, they play on the timeline itself. Its beat is
+/// its grid's: whole numbers on its beats, multiples of 4 on its downbeats.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Follow {
+    /// Its beat when the timeline was at `link_beat`.
+    pub beat: f64,
+    pub link_beat: f64,
+    /// Its tempo over the timeline's: beats of its per beat of the timeline.
+    pub ratio: f64,
+}
+
+impl Follow {
+    /// Its beat and tempo at the timeline's `link_beat`, at `link_bpm`.
+    #[must_use]
+    pub fn at(&self, link_beat: f64, link_bpm: f64) -> (f64, f64) {
+        ((link_beat - self.link_beat).mul_add(self.ratio, self.beat), link_bpm * self.ratio)
+    }
 }
 
 /// What a deck is: a track player, a drum machine (see `steps`) or an
@@ -194,13 +219,14 @@ pub enum StepsCommand {
     Sample(usize, Option<Arc<Sample>>),
     Level(usize, f32),
     Envelope(usize, Envelope),
-    /// Roll a voice every so many beats while held; None lets go.
-    Roll(Option<(usize, f64)>),
-    /// Build on a voice over so many bars, from the next bar (again: off).
-    Build {
-        voice: usize,
-        bars: u32,
-    },
+    /// Pick the voice the decay, rolls and builds are for.
+    Select(usize),
+    /// The picked voice's decay, by index into `steps::DECAYS`.
+    Decay(usize),
+    /// Roll the picked voice every so many beats while held; None lets go.
+    Roll(Option<f64>),
+    /// Build on the picked voice over so many bars, from the next bar (again: off).
+    Build(u32),
 }
 
 /// What the engine hands back to be freed off the audio thread.
@@ -383,6 +409,11 @@ impl EngineHandle {
         self.commands.push(Command::Shepard(command)).is_ok()
     }
 
+    /// Keep the drum machine and riser in time with a playing deck's beat.
+    pub fn follow(&mut self, follow: Follow) -> bool {
+        self.commands.push(Command::Follow(follow)).is_ok()
+    }
+
     /// Drop tracks the engine has finished with. Call regularly from a non-audio thread.
     pub fn collect_garbage(&mut self) {
         while self.garbage.pop().is_ok() {}
@@ -434,6 +465,8 @@ pub struct Engine {
     mode: Mode,
     steps: Steps,
     shepard: Shepard,
+    /// The deck the generators keep time with, if any.
+    follow: Option<Follow>,
     /// A generator's block (drums, riser), mixed in after the track's.
     steps_out: Vec<f32>,
 }
@@ -501,6 +534,7 @@ impl Engine {
             mode: Mode::Track,
             steps: Steps::new(cfg.sample_rate),
             shepard: Shepard::new(cfg.sample_rate),
+            follow: None,
             steps_out: vec![0.0; cfg.max_block * 2],
         };
         let (snap_in, snap_out) = triple_buffer::triple_buffer(&engine.snapshot_now());
@@ -619,13 +653,17 @@ impl Engine {
     }
 
     /// Add the generators' blocks (the drum machine and the riser), heard
-    /// from the timeline's beat (or, with no timeline, 120 BPM from the audio
-    /// clock). They play on after the deck leaves them, so what's sounding
-    /// rings or fades out.
+    /// on the beat of the deck they follow, or on the timeline's (or, with
+    /// no timeline, 120 BPM from the audio clock). They play on after the
+    /// deck leaves them, so what's sounding rings or fades out.
     fn mix_generators(&mut self, out: &mut [f32]) {
         let rate = f64::from(self.grid.sample_rate);
         #[expect(clippy::cast_precision_loss, reason = "the audio clock stays far below 2^52 frames")]
-        let (mut beat, bpm) = self.link.timeline.map_or((self.clock as f64 * 2.0 / rate, 120.0), |t| (t.beat, t.bpm));
+        let (mut beat, bpm) = match (self.link.timeline, self.follow) {
+            (Some(t), Some(f)) => f.at(t.beat, t.bpm),
+            (Some(t), None) => (t.beat, t.bpm),
+            (None, _) => (self.clock as f64 * 2.0 / rate, 120.0),
+        };
         for chunk in out.chunks_mut(self.max_block * 2) {
             let buf = &mut self.steps_out[..chunk.len()];
             self.steps.render(buf, beat, bpm);
@@ -653,6 +691,11 @@ impl Engine {
                 }
                 Command::Steps(c) => self.steps_command(c),
                 Command::Shepard(c) => self.shepard_command(c),
+                Command::Follow(f) => {
+                    if f.ratio.is_finite() && f.ratio > 0.0 && f.beat.is_finite() && f.link_beat.is_finite() {
+                        self.follow = Some(f);
+                    }
+                }
             }
         }
         for i in 0..self.inputs.len() {
@@ -942,9 +985,64 @@ impl Engine {
             }
             StepsCommand::Level(voice, level) => self.steps.set_level(voice, level),
             StepsCommand::Envelope(voice, env) => self.steps.set_envelope(voice, env),
-            StepsCommand::Roll(Some((voice, every))) => self.steps.hold_roll(voice, every),
+            StepsCommand::Select(voice) => self.steps.select(voice),
+            StepsCommand::Decay(i) => self.steps.set_decay(i),
+            StepsCommand::Roll(Some(every)) => self.steps.roll_selected(every),
             StepsCommand::Roll(None) => self.steps.release_roll(),
-            StepsCommand::Build { voice, bars } => self.steps.build(voice, bars),
+            StepsCommand::Build(bars) => self.steps.build_selected(Some(bars)),
+        }
+    }
+
+    /// A deck's controls, on the drum machine. The pads (hot cues A–H) hit
+    /// the voices; CUE and the nudges roll the picked voice while held (1/16,
+    /// 1/8, 1/32); the beat jumps pick a voice; the tempo encoder sets its
+    /// decay (push: mute) and the loop encoder a build's length (push: build).
+    fn steps_input(&mut self, action: Action, edge: Edge) {
+        let s = &mut self.steps;
+        if let Some(i) = action.hot_cue_index() {
+            if edge == Edge::Press {
+                s.hit(i);
+            }
+            return;
+        }
+        match (action, edge) {
+            (Action::Cue | Action::NudgeBack | Action::NudgeForward, Edge::Release) => s.release_roll(),
+            (Action::Cue, Edge::Press) => s.roll_selected(0.25),
+            (Action::NudgeBack, Edge::Press) => s.roll_selected(0.5),
+            (Action::NudgeForward, Edge::Press) => s.roll_selected(0.125),
+            (_, Edge::Release) => {}
+            (Action::PlayPause, _) => s.play_pause(),
+            (Action::BeatJumpBack, _) => s.select_by(-1),
+            (Action::BeatJumpForward, _) => s.select_by(1),
+            (Action::TempoUp, _) => s.decay_by(-1),
+            (Action::TempoDown, _) => s.decay_by(1),
+            (Action::TempoReset, _) => s.toggle_mute_selected(),
+            (Action::LoopDouble, _) => s.build_length_by(1),
+            (Action::LoopHalve, _) => s.build_length_by(-1),
+            (Action::LoopToggle, _) => s.build_selected(None),
+            _ => {}
+        }
+    }
+
+    /// A deck's controls, on the riser: the tempo encoder sets how many bars
+    /// an octave takes (push: up or down), the beat jumps send it down or up,
+    /// the loop encoder's push swaps saw and triangle.
+    fn shepard_input(&mut self, action: Action, edge: Edge) {
+        if edge != Edge::Press {
+            return;
+        }
+        let s = &mut self.shepard;
+        match action {
+            Action::PlayPause => s.play_pause(),
+            Action::TempoUp => s.bars_by(1),
+            Action::TempoDown => s.bars_by(-1),
+            Action::TempoReset => s.set_rising(!s.view().rising),
+            Action::BeatJumpBack => s.set_rising(false),
+            Action::BeatJumpForward => s.set_rising(true),
+            Action::LoopToggle => {
+                s.set_wave(if s.view().wave == Wave::Saw { Wave::Triangle } else { Wave::Saw });
+            }
+            _ => {}
         }
     }
 
@@ -1004,17 +1102,10 @@ impl Engine {
     }
 
     fn input(&mut self, action: Action, edge: Edge) {
-        if self.mode != Mode::Track {
-            // A generator's own controls come as its commands; of the deck's,
-            // only play means anything to it.
-            if (action, edge) == (Action::PlayPause, Edge::Press) {
-                match self.mode {
-                    Mode::Steps => self.steps.play_pause(),
-                    Mode::Shepard => self.shepard.play_pause(),
-                    Mode::Track => {}
-                }
-            }
-            return;
+        match self.mode {
+            Mode::Steps => return self.steps_input(action, edge),
+            Mode::Shepard => return self.shepard_input(action, edge),
+            Mode::Track => {}
         }
         if self.track.is_none() {
             return;

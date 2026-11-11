@@ -287,6 +287,17 @@ fn browser_stories(book: &mut Book) -> Result<()> {
         let file = book.add("Browser", name, note);
         book.screen.save_browser_png(&file, &mut b, &snap)?;
     }
+    for (name, note, libs) in [
+        ("Home", "The top: the drive, the drum sequencer, the Shepard riser.", &libs[..1]),
+        ("Home, no stick", "The drum sequencer and riser need no stick here.", &[][..]),
+    ] {
+        let (level, _) = kdj_ui::browser::level_for(libs, kdj_library::nav::Node::Home);
+        let mut b = kdj_ui::browser::Browser::new(true);
+        b.scanning = false;
+        b.reset(level);
+        let file = book.add("Browser", name, note);
+        book.screen.save_browser_png(&file, &mut b, &snap)?;
+    }
     let mut b = kdj_ui::browser::Browser::new(true);
     let file = book.add("Browser", "Reading the library", "Right after start, or a stick going in.");
     book.screen.save_browser_png(&file, &mut b, &snap)?;
@@ -386,10 +397,10 @@ fn drums_stories(book: &mut Book) -> Result<()> {
     let mut s = kit();
     s.play();
     s.render(&mut out, 62.5, 126.0);
-    s.build(1, 8);
+    s.select(1);
+    s.set_decay(2);
+    s.build_selected(Some(8));
     s.render(&mut out, 79.5, 126.0);
-    d.selected = 1;
-    d.decay[1] = 2;
     let file = book.add(
         "Drums",
         "Building",
