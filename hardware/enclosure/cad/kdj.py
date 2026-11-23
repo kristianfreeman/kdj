@@ -218,8 +218,22 @@ LEFT_PLATE_Y = (20.0, OUT_D - WALL - 0.5)
 # plate can't come out, and the Pi's board stops it going in. Lowered in from
 # above with the Pi, nothing to slide down, nothing thin.
 TAPER, SLIDE = 1.2, 0.15                     # mm the opening narrows to the outside, each end; clearance at the ends
-PLATE_LIFT = 0.2                             # off the floor: the connectors set their height
+PLATE_LIFT = 0.0                             # on the floor: screwed down to it (rev A stood 0.2 off, held by its ports)
 STIFF_D, STIFF_H = 3.0, 1.6                  # a lip along each plate's inside bottom edge: an L, not a flat strip
+# Each plate is screwed down to the floor at two bosses on its inside bottom
+# edge: an M2.5 x 6 up through the floor into a nut in the boss's pocket.
+# The pocket opens upward (the Pi's board is 2 mm over it), so the nut goes in
+# before the plate goes onto the connectors and sits there while it's lowered
+# in. Pushed out against its slanted ends as it's tightened, the plate seats
+# flush in its opening, no seam, and can't wobble. Rev A's plates were held
+# only by their ports.
+NUT_AF, NUT_ROOM = 5.0, 0.3                  # M2.5 nut across flats; the pocket's room round it
+NUT_C = NUT_AF / math.sqrt(3)                # across corners / 2
+POCKET_L = 2 * NUT_C + NUT_ROOM              # the pocket, corners towards the plate
+BOSS_FLOOR = checks.MIN_WALL                 # plastic under the nut, the screw through it
+BOSS_W, BOSS_D, BOSS_H_PLATE = NUT_AF + NUT_ROOM + 2 * checks.MIN_WALL, POCKET_L + checks.MIN_WALL, BOSS_FLOOR + 2.0 + 0.3
+PLATE_SCREWS = {"back": (40.0, 100.0), "left": (27.0, 74.0)}   # x along the back plate, y along the left: clear of the Pi's posts
+HEAD_R, HEAD_DEEP = 3.0, 3.0                 # pockets in the stand's top for the screw heads under the floor
 
 # --- Air -----------------------------------------------------------------------
 # In through the floor (slots placed between the folded legs' crossbars),
@@ -277,6 +291,15 @@ LIP_T, LIP_H = 3.0, 10.0                     # its thickness (into the front wal
                                              # are 5.25 in, so no deeper) and height up the wall
 LIP_GAP = 0.2                                # the notch's clearance; inside, the front wall thickens behind it
 NUT_UNDER = 6.0 - FLOOR + 0.5                # the Pi posts' studs below the floor, their nuts on them, and some
+# The box screws to the stand at the front, either side, where the stand is
+# thin: an M2.5 x 6 up from under the stand, through a bore and the stand's
+# top skin, then the floor, into a nut in a boss inside. With the lip, that
+# holds the box on; adhesive Velcro under the stand's two side rails holds the
+# stand to the desk, clear of the bores.
+STAND_SCREWS = [(30.0, 12.0), (OUT_W - 30.0, 12.0)]
+STAND_SKIN = checks.MIN_WALL                 # stand under the screw's head
+STAND_BORE_R = 3.0                           # room for the head and a screwdriver
+STAND_BOSS_R = 5.0
 
 # --- Labels --------------------------------------------------------------------
 # Debossed into the outside faces. On their own they read in raking light;
@@ -285,7 +308,7 @@ NUT_UNDER = 6.0 - FLOOR + 0.5                # the Pi posts' studs below the flo
 FONT = str(Path(__file__).resolve().parent / "fonts" / "GeistMono-Bold.ttf")   # Geist Mono (SIL OFL), as in the logo
 DEBOSS = 0.6
 JACK_NAMES = {"RCA L": "L", "RCA R": "R", "3.5 mm": "LINE"}
-REVISION = "KDJ-1  rev A"
+REVISION = "KDJ-1  rev B"
 # Each face a label can sit on: (the text's x, the face's outward normal), so
 # it reads the right way round from outside.
 FACES = {"back": ((-1, 0, 0), (0, 1, 0)), "front": ((1, 0, 0), (0, -1, 0)),
@@ -632,11 +655,44 @@ def stiffener(face):
     return lip
 
 
+def plate_screw_axes(face):
+    """(x, y) of each screw up into the plate: the nut's centre, its pocket's
+    closed end at the plate's inside face."""
+    c = NUT_C + NUT_ROOM / 2
+    if face == "back":
+        return [(x, OUT_D - WALL - c) for x in PLATE_SCREWS["back"]]
+    return [(WALL + c, y) for y in PLATE_SCREWS["left"]]
+
+
+def plate_fixings(face):
+    """The bosses a plate gains, and what's cut from them: the nut pocket,
+    open upward, and the screw's hole."""
+    z = FLOOR + PLATE_LIFT
+    add, cut = [], []
+    for x, y in plate_screw_axes(face):
+        w = NUT_AF + NUT_ROOM                       # across the pocket, flats to its walls
+        if face == "back":
+            y_in = OUT_D - WALL
+            add.append(Pos(x - BOSS_W / 2, y_in - BOSS_D, z) * Box(BOSS_W, BOSS_D + 0.01, BOSS_H_PLATE, align=MIN))
+            cut.append(Pos(x - w / 2, y_in - POCKET_L, z + BOSS_FLOOR) * Box(w, POCKET_L, BOSS_H_PLATE, align=MIN))
+        else:
+            x_in = WALL
+            add.append(Pos(x_in - 0.01, y - BOSS_W / 2, z) * Box(BOSS_D + 0.01, BOSS_W, BOSS_H_PLATE, align=MIN))
+            cut.append(Pos(x_in, y - w / 2, z + BOSS_FLOOR) * Box(POCKET_L, w, BOSS_H_PLATE, align=MIN))
+        cut.append(Pos(x, y, z - 1) * Cylinder(M25 / 2, BOSS_FLOOR + 1.5, align=CTR_XY))
+    return add, cut
+
+
 def back_plate(lettered=True):
     """Prints outside face down."""
     x0, x1 = BACK_PLATE_X
     plate = slanted("back", SLIDE, FLOOR + PLATE_LIFT, TOP_Z)
     plate += stiffener("back")
+    add, cuts = plate_fixings("back")
+    for a in add:
+        plate += a
+    for cut in cuts:
+        plate -= cut
     for face, cut in plate_holes() + (plate_labels() if lettered else []):
         if face == "back":
             plate -= cut
@@ -653,6 +709,11 @@ def left_plate(lettered=True):
     x, y = min(SCREEN_CORNERS, key=lambda p: p[0] - p[1])
     shelf_z = BOARD_Z + max(p[3][1] for p in PI_PORTS if p[1] == "e") + 0.6
     plate += Pos(WALL - 0.01, y - POST_R, shelf_z) * Box(x + POST_R - WALL + 0.01, y1 - SLIDE - (y - POST_R), POST_TOP - shelf_z, align=MIN)
+    add, cuts = plate_fixings("left")
+    for a in add:
+        plate += a
+    for cut in cuts:
+        plate -= cut
     for face, cut in plate_holes() + (plate_labels() if lettered else []):
         if face == "left":
             plate -= cut
@@ -729,6 +790,13 @@ def base_model(lettered=True):
     for x, y in RAIL_SCREWS if KICKSTAND else []:  # bosses for the rails' inserts, pressed in from below, short of the back plate
         base += (Pos(x, y, FLOOR) * Cylinder(3.5, BOSS_H, align=CTR_XY)) & (Pos(0, 0, 0) * Box(OUT_W, OUT_D - WALL - SLIDE, TOP_Z, align=MIN))
         base -= Pos(x, y, -1) * Cylinder(1.1, FLOOR + BOSS_H + 2, align=CTR_XY)   # 2.2 mm: M2.5 cuts its own thread
+    for face in ("back", "left"):                   # the plates' screws, up through the floor
+        for x, y in plate_screw_axes(face):
+            base -= Pos(x, y, -1) * Cylinder(M25 / 2, FLOOR + 2, align=CTR_XY)
+    for x, y in STAND_SCREWS if not KICKSTAND else []:   # bosses on the floor, a nut dropped in each
+        base += Pos(x, y, FLOOR - 0.01) * Cylinder(STAND_BOSS_R, NUT_T + 0.3 + 0.01, align=CTR_XY)
+        base -= Pos(x, y, FLOOR) * extrude(RegularPolygon((NUT_AF + NUT_ROOM) / math.sqrt(3), 6), amount=NUT_T + 1)
+        base -= Pos(x, y, -1) * Cylinder(M25 / 2, FLOOR + 2, align=CTR_XY)
     if not KICKSTAND:                               # the stand's lip: a notch in the front wall, a pad behind it
         back = LIP_T + LIP_GAP + checks.MIN_WALL + 0.2
         base += Pos(WALL - 0.01, WALL - 0.01, FLOOR - 0.01) * Box(IN_W + 0.02, back - WALL + 0.01, LIP_H + LIP_GAP + checks.MIN_WALL + 0.2 - FLOOR + 0.01, align=MIN)
@@ -841,6 +909,12 @@ def stand_model():
         for dy in (0, LIP_T):
             stand -= Pos(x, y + dy, -NUT_UNDER) * Cylinder(3.8, NUT_UNDER + 1, align=(Align.CENTER, Align.CENTER, Align.MIN))
         stand -= Pos(x - 3.8, y, -NUT_UNDER) * Box(7.6, LIP_T, NUT_UNDER + 1, align=MIN)
+    for face in ("back", "left"):                   # the plates' screw heads
+        for x, y in plate_screw_axes(face):
+            stand -= Pos(x, y, -HEAD_DEEP) * Cylinder(HEAD_R, HEAD_DEEP + 1, align=CTR_XY)
+    for x, y in STAND_SCREWS:                       # up through it into the box: a bore from the desk to the skin
+        stand -= Pos(x, y, -STAND_SKIN) * Cylinder(STAND_BORE_R, 300, align=(Align.CENTER, Align.CENTER, Align.MAX))
+        stand -= Pos(x, y, -STAND_SKIN - 1) * Cylinder(M25 / 2, STAND_SKIN + 2, align=CTR_XY)
     return tag(stand, f"Stand, {ANGLE:g}°", "#8a6fb3")
 
 
@@ -859,7 +933,14 @@ USES = [
      "through": HAT_T, "into": "metal", "depth": 5.0},
     {"part": "screw M2.5x6", "count": 4, "where": "screen, up through the posts' shelves into its nuts",
      "through": SHELF, "into": "metal", "depth": NUT_H},
-] + ([
+    {"part": "screw M2.5x6", "count": 4, "where": "I/O plates, up through the floor into nuts in their bosses",
+     "through": FLOOR + PLATE_LIFT + BOSS_FLOOR, "into": "nut"},
+    {"part": "nut M2.5", "count": 4, "where": "in the I/O plates' bosses"},
+] + ([] if KICKSTAND else [
+    {"part": "screw M2.5x6", "count": 2, "where": "box to stand, up through the stand's skin and the floor into nuts",
+     "through": STAND_SKIN + FLOOR, "into": "nut"},
+    {"part": "nut M2.5", "count": 2, "where": "in the floor's bosses, for the stand's screws"},
+]) + ([
     {"part": "screw M2.5x8", "count": 4, "where": "hinge rails, up into the floor's bosses",
      "through": 4.0, "into": "plastic", "depth": FLOOR + BOSS_H},
     {"part": "filament 1.75 mm", "count": 2, "where": "hinge pins"},
@@ -867,6 +948,8 @@ USES = [
 
 # Findings the design means, and why: (check, part, mm or None, why).
 ALLOW = [
+    ("overhang", "Stand", 60.0,
+     "the top of each stand-screw bore: a 6 mm disc the screw's head seats on, tilted with the box, bridged"),
     ("thin", "Back plate", 1.3 if PI == "4" else 0.84,
      "the cover over the unused micro-HDMI ports: a small flat patch, printed as solid bottom layers, not a wall that takes load"),
 ]
