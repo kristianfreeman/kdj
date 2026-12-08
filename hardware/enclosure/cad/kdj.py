@@ -40,6 +40,7 @@ from build123d import (
     Plane,
     Polygon,
     Pos,
+    Rectangle,
     RectangleRounded,
     RegularPolygon,
     Rot,
@@ -314,22 +315,25 @@ STAND_BOSS_R = 5.0
 # and PLAY, beat jump back, the loop knob, beat jump forward, the browse
 # knob and the bend lever (a KY-023 joystick, its stem through a slot that
 # lets it go only left and right); down the right, the tempo fader. Buttons
-# are 12 x 12 tactile switches under printed caps; knobs are EC11 encoders
-# held by their nuts; the fader is a 60 mm slide pot. NONE MEASURED YET: the
-# bought parts below are typical sizes, for the layout. How the switches
-# and the fader are held under the lid waits for calipers on them.
-# x, y in the box (y from the front); cap size (a square, or "round").
-KEYS = {"HOT 1": (16.0, 33.0, 13.0), "HOT 2": (33.0, 33.0, 13.0), "HOT 3": (50.0, 33.0, 13.0), "HOT 4": (67.0, 33.0, 13.0),
-        "SYNC": (88.0, 33.0, 13.0), "MASTER": (105.0, 33.0, 13.0),
-        "CUE": (19.0, 14.0, 16.0), "PLAY": (37.5, 14.0, 16.0),
-        "JUMP BACK": (53.0, 14.0, "round"), "JUMP FORWARD": (81.0, 14.0, "round")}
-KNOBS = {"LOOP": (67.0, 14.0), "BROWSE": (98.0, 14.0)}
-CAP_GAP = 0.3                                # round each cap in its hole
-ROUND_CAP = 10.0
-SWITCH = (12.0, 12.0, 7.0)                   # tactile switch body, legs in
+# are MX keyboard switches, clipped into the lid (thinned to a plate's 1.5 mm
+# round each), under printed caps with their names on; knobs are EC11
+# encoders held by their nuts; the fader is a 60 mm slide pot. NONE MEASURED
+# YET: the bought parts below are typical sizes, for the layout. How the
+# fader is held under the lid waits for calipers on it.
+# x, y in the box (y from the front); the cap's width and depth (16 at least:
+# an MX housing is 15.6 square over the lid); its legend.
+KEYS = {"HOT 1": (16.0, 33.0, 16.0, 16.0, "1"), "HOT 2": (33.0, 33.0, 16.0, 16.0, "2"),
+        "HOT 3": (50.0, 33.0, 16.0, 16.0, "3"), "HOT 4": (67.0, 33.0, 16.0, 16.0, "4"),
+        "SYNC": (88.0, 33.0, 16.0, 16.0, "SYNC"), "MASTER": (105.0, 33.0, 16.0, 16.0, "MSTR"),
+        "CUE": (19.0, 14.0, 17.0, 17.0, "CUE"), "PLAY": (37.5, 14.0, 17.0, 17.0, "PLAY"),
+        "JUMP BACK": (56.0, 14.0, 16.0, 16.0, "<"), "JUMP FORWARD": (88.0, 14.0, 16.0, 16.0, ">")}
+MX_CUT, MX_PLATE = 14.0, 1.5                 # the plate hole; the plate's thickness, which its clips grip
+MX_CLIPS = 16.0                              # the clips' reach, top and bottom: the lid's thinned there
+MX_BELOW, MX_PINS, MX_TOP = 5.0, 3.3, (15.6, 6.6)   # housing under the plate's top, its pins; housing over it
 EC11 = (12.5, 13.5, 6.5, 7.2)                # body w, d, h under the lid; its bushing's hole
 FADER_X = BAY_W + SIDE_W / 2 - WALL / 2      # the right strip's middle, inside
 FADER_Y = (BAY_Y - 12.0, BAY_Y + 63.0)       # its body: forward, leaving the strip's back end for the KDJ-1 plate
+KNOBS = {"LOOP": (72.0, 14.0), "BROWSE": (FADER_X, 21.0)}   # loop between the jumps; browse in front of the fader
 FADER_TRAVEL, FADER_SLOT_W, FADER_BODY = 60.0, 4.0, (10.0, 9.0)   # body w, h under the lid
 LEVER_AT = (116.0, 16.0)                     # the stick, x and y
 KY_PCB = (34.0, 26.0, 1.6)                   # x, y, thick: lying flat, the stick up
@@ -991,6 +995,16 @@ def lever_slot_size():
     return 2 * (d * math.tan(math.radians(KY_TILT)) + KY_STEM_D / 2 + 0.5), KY_STEM_D + 1.0
 
 
+def lid_labels():
+    """(text, x, y, degrees): the knobs' names over them, the fader's
+    beside its slot, the lever's over its slot."""
+    gap = 4.0 + 1.5                                 # a knob's hole edge to its name's middle
+    out = [(name, x, y + EC11[3] / 2 + gap, 0) for name, (x, y) in KNOBS.items()]
+    out.append(("TEMPO", FADER_X - 7.0, sum(FADER_Y) / 2, 90))
+    out.append(("BEND", LEVER_AT[0], LEVER_AT[1] + lever_slot_size()[1] / 2 + 4.5, 0))
+    return out
+
+
 def lid_model(lettered=True):
     """Prints top face down. Holes for each cap, knob and the fader; the
     lever's slot; the four screws; the KDJ-1 plate at the back of the right
@@ -999,8 +1013,9 @@ def lid_model(lettered=True):
     lid = Pos(0, 0, z0) * extrude(lid_outline(), amount=LID_T)
     def through(sketch, x, y):
         return Pos(x, y, z0 - 1) * extrude(sketch, amount=LID_T + 2)
-    for name, (x, y, cap) in KEYS.items():
-        lid -= through(Circle((ROUND_CAP + 2 * CAP_GAP) / 2) if cap == "round" else RectangleRounded(cap + 2 * CAP_GAP, cap + 2 * CAP_GAP, 1.0), x, y)
+    for name, (x, y, *_) in KEYS.items():
+        lid -= through(Rectangle(MX_CUT, MX_CUT), x, y)
+        lid -= Pos(x, y, z0 - 1) * Box(MX_CUT, MX_CLIPS, 1 + LID_T - MX_PLATE, align=CTR_XY)   # the plate thickness its clips need
     for name, (x, y) in KNOBS.items():
         lid -= through(Circle(EC11[3] / 2), x, y)
     fy = sum(FADER_Y) / 2
@@ -1009,6 +1024,8 @@ def lid_model(lettered=True):
     lid -= through(RectangleRounded(sl, sh, sh / 2 - 0.01), *LEVER_AT)
     for x, y in lid_screws():
         lid -= through(Circle(M25 / 2), x, y)
+    for text, x, y, rot in lid_labels() if lettered else []:
+        lid -= Pos(x, y, TOP_Z - DEBOSS) * Rot(0, 0, rot) * extrude(Text(text, font_size=3.0, font_path=FONT, align=(Align.CENTER, Align.CENTER)), amount=DEBOSS + 1)
     if lettered:
         y = (sum(FADER_Y) / 2 + (FADER_TRAVEL + FADER_SLOT_W) / 2 + 2 + OUT_D - WALL) / 2   # between the slot's end and the back
         lid -= Pos(FADER_X + 0.5, y, TOP_Z - DEBOSS) * Rot(0, 0, 90) * extrude(logo_sketch(8.0), amount=DEBOSS + 1)
@@ -1020,8 +1037,11 @@ def controls_model():
     check: switches, encoders, the fader, the KY-023."""
     under = TOP_Z - LID_T
     parts = []
-    for name, (x, y, cap) in KEYS.items():
-        parts.append(tag(Pos(x, y, under - 1.0 - SWITCH[2]) * Box(*SWITCH, align=CTR_XY), f"Switch, {name.lower()}", "#202020"))
+    for name, (x, y, *_) in KEYS.items():
+        sw = (Pos(x, y, TOP_Z - MX_BELOW) * Box(MX_CUT - 0.1, MX_CUT - 0.1, MX_BELOW, align=CTR_XY)
+              + Pos(x, y, TOP_Z - MX_BELOW - MX_PINS) * Box(6.0, 4.0, MX_PINS + 0.01, align=CTR_XY)
+              + Pos(x, y, TOP_Z) * Box(MX_TOP[0], MX_TOP[0], MX_TOP[1], align=CTR_XY))
+        parts.append(tag(sw, f"MX switch, {name.lower()}", "#202020"))
     for name, (x, y) in KNOBS.items():
         parts.append(tag(Pos(x, y, under - EC11[2]) * Box(EC11[0], EC11[1], EC11[2], align=CTR_XY), f"Encoder, {name.lower()}", "#202020"))
     fw, fh = FADER_BODY
@@ -1072,6 +1092,8 @@ ALLOW = [
      "the top of each stand-screw bore: a 6 mm disc the screw's head seats on, tilted with the box, bridged"),
     ("thin", "Back plate", 1.3 if PI == "4" else 0.84,
      "the cover over the unused micro-HDMI ports: a small flat patch, printed as solid bottom layers, not a wall that takes load"),
+    ("thin", "Lid", MX_PLATE,
+     "the ledge each MX switch clips under: its clips grip a 1.5 mm plate, the keyboard standard; the lid round it is full thickness"),
 ]
 
 # Parts that go into each other by design: the Pi's header pins into the DAC's socket.
