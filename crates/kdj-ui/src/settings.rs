@@ -65,6 +65,8 @@ pub enum Key {
     Mapping,
     Learn,
     Zoom,
+    /// The deck screen: split down it (waveform middle or left), or classic.
+    Layout,
     /// Keys in the browser as Camelot ("8A") or by name ("Am").
     KeyNames,
     PhaseMeter,
@@ -455,6 +457,9 @@ pub struct Prefs {
     pub led_colour: usize,
     /// Index into the zoom levels (8, 16, 32, 64 beats).
     pub zoom: usize,
+    /// The deck screen: 0 split with the waveform in the middle, 1 on the
+    /// left, 2 classic (across the top).
+    pub layout: usize,
     /// Keys in the browser as Camelot ("8A"), else as Rekordbox names them.
     pub camelot: bool,
     pub phase_meter: bool,
@@ -475,6 +480,7 @@ impl Default for Prefs {
             bar_sync: true,
             led_colour: 0,
             zoom: 1,
+            layout: 0,
             camelot: true,
             phase_meter: true,
             perf_overlay: false,
@@ -669,6 +675,12 @@ fn display(p: &Prefs) -> Vec<Row> {
             "Waveform zoom",
             "Beats across the waveform for a new track; Z / X zoom while playing.",
             choice(&["8", "16", "32", "64"], p.zoom),
+        ),
+        row(
+            Key::Layout,
+            "Deck layout",
+            "The waveform running down the middle, down the left, or across the top.",
+            choice(&["Middle", "Left", "Across"], p.layout),
         ),
         row(
             Key::KeyNames,

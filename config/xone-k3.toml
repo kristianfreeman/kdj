@@ -10,8 +10,8 @@
 # that instead.
 #
 #   ┌───────── deck A ─────────┬───────── deck B ─────────┐
-#   │ FINE TEMPO   LOOP SIZE   │ FINE TEMPO   LOOP SIZE   │ encoders
-#   │ push: RESET  push: LOOP  │ push: RESET  push: LOOP  │
+#   │ JOG          LOOP SIZE   │ JOG          LOOP SIZE   │ encoders
+#   │ push: TEMPO 0 push: LOOP │ push: TEMPO 0 push: LOOP │
 #   │ (pots: unused: the mixer does EQ)                   │
 #   │ MASTER       SYNC        │ MASTER       SYNC        │ row 1
 #   │ ◀ JUMP       JUMP ▶      │ ◀ JUMP       JUMP ▶      │ row 2
@@ -31,9 +31,11 @@
 # A side whose deck is the drum sequencer plays it instead: HOT CUE A–D
 # (SHIFT: E–H) hit voices 1–8 and pick one; CUE, ◀ NUDGE and NUDGE ▶ held
 # roll the picked voice in 1/16, 1/8 and 1/32; ◀ JUMP and JUMP ▶ pick the
-# voice above or below; FINE TEMPO turns its decay, its push mutes it; LOOP
-# SIZE sets a build's length, its push builds (again: off); PLAY starts and
-# stops the pattern. As the Shepard riser: FINE TEMPO turns how many bars an
+# voice above or below; JOG turns its decay, its push mutes it; LOOP
+# SIZE sets a build's length, its push builds (again: off); KEY is FILL
+# (held: the fill plays while it's down; tapped: on till tapped again; while
+# it's on, steps tapped on the screen go in the fill); PLAY starts and stops
+# the pattern. As the Shepard riser: JOG turns how many bars an
 # octave takes, its push flips up and down; ◀ JUMP and JUMP ▶ send it down
 # and up; LOOP's push swaps saw and triangle; PLAY starts and stops it.
 
@@ -58,13 +60,15 @@ modifier = "Shift"
 
 # --- Encoders: turn (CC 0-1, two's complement); push (notes 52-53).
 
-# fine tempo: 0.02% a click (0.05% on ±16)
+# jog: playing, each click bends the speed a moment, like the edge of a
+# jog wheel; stopped, it moves the playhead (a few ms a click turned slowly,
+# more spun) to find a cue. Fine tempo is on the second fader.
 [[midi.map]]
 channel = 15
 deck = 0
 cc = 0
-up = "TempoUp"
-down = "TempoDown"
+up = "JogForward"
+down = "JogBack"
 
 [[midi.map]]
 channel = 15
@@ -221,8 +225,8 @@ shift = "Browse"
 channel = 15
 deck = 1
 cc = 2
-up = "TempoUp"
-down = "TempoDown"
+up = "JogForward"
+down = "JogBack"
 
 [[midi.map]]
 channel = 15

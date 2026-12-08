@@ -16,6 +16,18 @@ Every screen of the deck at the panel's own 800×480, drawn by the real UI code 
 
 ![Playing](deck-playing.png)
 
+**Split, waveform in the middle**: The default: the track's numbers left, its buttons right.
+
+![Split, waveform in the middle](deck-split-waveform-in-the-middle.png)
+
+**Split, waveform on the left**: Settings › Display › Deck layout: Left.
+
+![Split, waveform on the left](deck-split-waveform-on-the-left.png)
+
+**Across**: Settings › Display › Deck layout: Across, the first layout.
+
+![Across](deck-across.png)
+
 **Loop, 4 beats**: Hatched on both waveforms, bracketed; 4 and LOOP filled.
 
 ![Loop, 4 beats](deck-loop-4-beats.png)
@@ -179,6 +191,10 @@ Every screen of the deck at the panel's own 800×480, drawn by the real UI code 
 **A pattern**: Playing step 10; the ride muted; the kick picked, its whole sample playing.
 
 ![A pattern](drums-a-pattern.png)
+
+**Fill**: FILL on: the fill's hatched steps play on top, taps edit them, the pattern's own steps dim.
+
+![Fill](drums-fill.png)
 
 **Starting on the beat**: Play pressed: it starts on the next beat, in time with Link.
 

@@ -49,7 +49,7 @@ impl Touch {
         match hit.target {
             Target::Action(a) => app.act(a, Edge::Press, slot),
             Target::Needle => {
-                app.slots[slot].deck.needle(hit.fraction(x));
+                app.slots[slot].deck.needle(hit.fraction(x, y));
             }
             Target::Step(..)
             | Target::Voice(_)
@@ -86,7 +86,7 @@ impl Touch {
         let Some(d) = &mut self.down else { return };
         match d.hit.target {
             Target::Needle => {
-                app.slots[d.slot].deck.needle(d.hit.fraction(x));
+                app.slots[d.slot].deck.needle(d.hit.fraction(x, y));
             }
             Target::Row(_) => {
                 let dy = d.start_y - y;

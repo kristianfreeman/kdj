@@ -9,6 +9,7 @@ pub mod gpu;
 pub mod scene;
 pub mod settings;
 pub mod shepard;
+pub mod split;
 pub mod syncview;
 pub mod text;
 pub mod touch;
@@ -18,7 +19,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use kdj_engine::{Snapshot, Track};
 
-pub use scene::{HEIGHT, OVERVIEW, View, WIDTH, ZOOM_BEATS};
+pub use scene::{HEIGHT, Layout, OVERVIEW, View, WIDTH, ZOOM_BEATS};
 
 /// A full-screen page over the deck, drawn instead of it while open.
 #[derive(Debug)]

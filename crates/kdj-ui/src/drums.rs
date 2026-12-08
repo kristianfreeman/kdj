@@ -1,9 +1,9 @@
 //! The steps screen: the deck as a drum machine (see `kdj_engine::steps`).
 //!
 //! Eight voices down, sixteen steps across, the step playing marked in amber
-//! beneath. A step that's on is a half-height block and an accent a full
-//! one, so they read by shape as well as brightness. A muted voice's steps
-//! go grey. Along the bottom, the highlighted voice: its decay, and a roll
+//! beneath. A step that's on is a filled block, one that's off an empty
+//! box, a fill step a hatched one. A muted voice's steps go grey. While FILL
+//! is on, taps edit the fill and the pattern's own steps dim behind it. Along the bottom, the highlighted voice: its decay, and a roll
 //! or a build on it.
 
 use std::fmt::Write;
@@ -23,8 +23,6 @@ const DIM: Rgba = grey(140);
 const FAINT: Rgba = grey(51);
 /// The bar lines between groups of four, a little brighter than the rest.
 const GROUP: Rgba = grey(80);
-/// A plain hit's block: dimmer than an accent's.
-const ON: Rgba = grey(166);
 /// The step playing: the browser's amber.
 const AMBER: Rgba = [255, 178, 36, 255];
 
@@ -96,9 +94,13 @@ impl Drums {
         let _ = write!(self.text, "bar {}.{}", whole(beat / 4.0) + 1, whole(beat.rem_euclid(4.0)) + 1);
         x += atlas.draw(f, Style::Label, x, 27.0, Align::Left, &self.text, DIM) + 20.0;
         let play = [WIDTH - LEFT - 112.0, 7.0, 112.0, 30.0];
+        // FILL: tap to keep it on, hold to play it while held.
+        let fill = [play[0] - 88.0, 7.0, 80.0, 30.0];
         if !status.is_empty() {
-            atlas.draw_clipped(f, Style::Label, x, 27.0, play[0] - x - 12.0, status, FG);
+            atlas.draw_clipped(f, Style::Label, x, 27.0, fill[0] - x - 12.0, status, FG);
         }
+        button(f, atlas, fill, "FILL", v.fill);
+        f.touch.add(fill, Target::Action(Action::KeyLock));
         let label = if v.starting { "ON THE BEAT" } else { "PLAY" };
         button(f, atlas, play, label, v.running);
         if v.starting {
@@ -157,24 +159,31 @@ impl Drums {
         f.touch.add(mute, Target::Mute(voice));
 
         let pattern = view.pattern.get(voice).copied().unwrap_or_default();
-        for (step, hit) in pattern.iter().enumerate() {
+        let fills = view.fill_pattern.get(voice).copied().unwrap_or_default();
+        for (step, (hit, fill)) in pattern.iter().zip(fills).enumerate() {
             let left = step_x(step);
             let cell = [left, top, CELL, ROW_H];
-            let edge = match hit {
-                Hit::Off if step % 4 == 0 => GROUP,
-                Hit::Off => FAINT,
-                _ if muted => DIM,
-                _ => FG,
+            let (on, fill) = (*hit == Hit::On, fill == Hit::On);
+            let edge = match (on || fill, muted) {
+                (false, _) if step % 4 == 0 => GROUP,
+                (false, _) => FAINT,
+                (true, true) => DIM,
+                (true, false) => FG,
             };
             f.outline(cell, 1.0, edge);
             let inner = CELL - 6.0;
-            match hit {
-                Hit::Off => {}
-                Hit::On => {
+            let bright = if muted { DIM } else { FG };
+            // With FILL on the pattern steps step back; the fill's come forward.
+            let solid = if view.fill { FAINT } else { bright };
+            match (on, fill) {
+                (true, true) => {
                     let h = (ROW_H - 6.0) * 0.55;
-                    f.rect(left + 3.0, top + ROW_H - 3.0 - h, inner, h, if muted { FAINT } else { ON });
+                    f.rect(left + 3.0, top + 3.0, inner, h, solid);
+                    f.hatch(left + 3.0, top + 3.0 + h, inner, ROW_H - 6.0 - h, bright);
                 }
-                Hit::Accent => f.rect(left + 3.0, top + 3.0, inner, ROW_H - 6.0, if muted { DIM } else { FG }),
+                (true, false) => f.rect(left + 3.0, top + 3.0, inner, ROW_H - 6.0, solid),
+                (false, true) => f.hatch(left + 3.0, top + 3.0, inner, ROW_H - 6.0, bright),
+                (false, false) => {}
             }
             if view.step == Some(step) {
                 f.rect(left - 1.0, top + ROW_H + 0.5, CELL + 2.0, 3.0, AMBER);

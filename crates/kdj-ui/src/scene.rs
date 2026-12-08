@@ -18,10 +18,12 @@ use crate::touch::Target;
 pub const WIDTH: f32 = 800.0;
 pub const HEIGHT: f32 = 480.0;
 
-const BG: Rgba = grey(11);
-const FG: Rgba = grey(242);
-const DIM: Rgba = grey(140);
-const FAINT: Rgba = grey(70);
+pub(crate) const BG: Rgba = grey(11);
+pub(crate) const FG: Rgba = grey(242);
+pub(crate) const DIM: Rgba = grey(140);
+pub(crate) const FAINT: Rgba = grey(70);
+/// The key being mixed into: the browser's amber.
+pub(crate) const AMBER: Rgba = [255, 178, 36, 255];
 
 /// Detail waveform and overview strip, as x, y, w, h.
 pub const DETAIL: [f32; 4] = [0.0, 44.0, WIDTH, 212.0];
@@ -30,9 +32,9 @@ const PLAYHEAD_X: f32 = WIDTH / 2.0;
 
 /// Beats visible across the detail waveform, per zoom level.
 pub const ZOOM_BEATS: [f64; 4] = [8.0, 16.0, 32.0, 64.0];
-const LOW_TIME_SECS: f64 = 30.0;
+pub(crate) const LOW_TIME_SECS: f64 = 30.0;
 /// The beat-loop buttons, in `LOOP_SIZES` order.
-const BEAT_LOOPS: [Action; 6] = [
+pub(crate) const BEAT_LOOPS: [Action; 6] = [
     Action::BeatLoop1,
     Action::BeatLoop2,
     Action::BeatLoop4,
@@ -40,7 +42,32 @@ const BEAT_LOOPS: [Action; 6] = [
     Action::BeatLoop16,
     Action::BeatLoop32,
 ];
-const HOT_CUE_LETTERS: [&str; 8] = ["A", "B", "C", "D", "E", "F", "G", "H"];
+pub(crate) const HOT_CUE_LETTERS: [&str; 8] = ["A", "B", "C", "D", "E", "F", "G", "H"];
+/// The hot cue buttons, A–H.
+pub(crate) const HOT_CUES: [Action; 8] = [
+    Action::HotCue1,
+    Action::HotCue2,
+    Action::HotCue3,
+    Action::HotCue4,
+    Action::HotCue5,
+    Action::HotCue6,
+    Action::HotCue7,
+    Action::HotCue8,
+];
+
+/// How the deck screen is laid out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Layout {
+    /// Split down the screen: the waveform running down the middle, the
+    /// track's numbers left of it and its buttons right.
+    #[default]
+    Middle,
+    /// Split down the screen: the waveform running down the left, everything
+    /// else right of it.
+    Left,
+    /// The waveform across the top, the numbers and buttons below.
+    Classic,
+}
 /// Left edge of the readouts beside the transport, and of the time column.
 const READOUT_X: f32 = 96.0;
 const TIME_X: f32 = 380.0;
@@ -71,11 +98,16 @@ pub struct View {
     /// This kdj's stick is in use by other decks: what to tell the DJ
     /// ("KRISTIAN in use by B: leave it in"). Shown bright, over the rest.
     pub lending: Option<String>,
+    pub layout: Layout,
+    /// The track's key, as the library has it, and whether to name keys
+    /// the Camelot way ("8A") or Rekordbox's ("Am").
+    pub key: Option<kdj_library::key::Camelot>,
+    pub camelot: bool,
 }
 
 impl Default for View {
     fn default() -> Self {
-        Self { zoom: 1, tag: None, from: None, lending: None }
+        Self { zoom: 1, tag: None, from: None, lending: None, layout: Layout::default(), key: None, camelot: true }
     }
 }
 
@@ -83,7 +115,7 @@ impl Default for View {
 #[derive(Debug)]
 pub struct Scene {
     pub frame: Frame,
-    text: String,
+    pub(crate) text: String,
 }
 
 impl Default for Scene {
@@ -131,6 +163,16 @@ impl Scene {
             self.frame.touch.add([0.0, 0.0, WIDTH, HEIGHT], Target::Action(Action::Browse));
             return;
         };
+        if view.layout != Layout::Classic {
+            self.split(atlas, s, other, t, view, status);
+            if !hud.is_empty() {
+                let f = &mut self.frame;
+                let w = atlas.width_of(Style::Label, hud) + 12.0;
+                f.rect(WIDTH - w - 8.0, HEIGHT - 28.0, w, 20.0, alpha(BG, 220));
+                atlas.draw(f, Style::Label, WIDTH - 14.0, HEIGHT - 14.0, Align::Right, hud, FG);
+            }
+            return;
+        }
         self.header(atlas, s, t, view);
         self.detail(atlas, s, t, view);
         self.phase_meter(atlas, s, other);
@@ -213,6 +255,7 @@ impl Scene {
             col0: narrow(tl.frame_at(x) / hop),
             cols_per_px: narrow(1.0 / (tl.px_per_frame * hop)),
             played_col: narrow(snap.pos / hop),
+            vertical: false,
         });
         let f = &mut self.frame;
         if snap.loop_active {
@@ -281,6 +324,7 @@ impl Scene {
             col0: 0.0,
             cols_per_px: cols / w,
             played_col: frac(snap.pos) * cols,
+            vertical: false,
         });
         // x on the strip for a track position.
         let at = |frames: f64| frac(frames).mul_add(w, x);
@@ -430,7 +474,7 @@ impl Scene {
 
 /// Our phase against another deck's, in beats within ±½, with the gap in ms
 /// and BPM; None unless both are playing.
-fn deck_phase(s: &Snapshot, other: &Snapshot) -> Option<(f64, f64, f64, &'static str)> {
+pub(crate) fn deck_phase(s: &Snapshot, other: &Snapshot) -> Option<(f64, f64, f64, &'static str)> {
     if !(s.playing && other.playing && s.track_frames > 0 && other.track_frames > 0) {
         return None;
     }
@@ -502,7 +546,7 @@ fn beat_grid(frame: &mut Frame, tl: Timeline, grid: &BeatGrid, beat_ticks: bool)
     clippy::cast_possible_truncation,
     reason = "beat numbers within a track are far inside i32; `as` saturates on anything absurd"
 )]
-const fn beat_span(from: f64, to: f64) -> (i32, i32) {
+pub(crate) const fn beat_span(from: f64, to: f64) -> (i32, i32) {
     (from.floor() as i32, to.ceil() as i32)
 }
 
@@ -596,7 +640,7 @@ fn badge(f: &mut Frame, atlas: &Atlas, right: f32, y: f32, label: &str, on: bool
 
 /// A badge in `rect` (x, y, w, h). On: filled, dark text. Off: outlined, grey
 /// text. Returns the right edge.
-fn badge_box(frame: &mut Frame, atlas: &Atlas, rect: [f32; 4], label: &str, on: bool) -> f32 {
+pub(crate) fn badge_box(frame: &mut Frame, atlas: &Atlas, rect: [f32; 4], label: &str, on: bool) -> f32 {
     let [x, y, w, h] = rect;
     let style = if h >= 30.0 { Style::Body } else { Style::Label };
     let baseline = y + h / 2.0 + if h >= 30.0 { 6.0 } else { 4.5 };
@@ -661,7 +705,8 @@ mod tests {
         let atlas = Atlas::new(1.0);
         let mut scene = Scene::default();
         let info = TrackInfo { title: "t", hop: 320, columns: 0, overview_columns: 0, rekordbox_grid: false };
-        scene.build(&atlas, &loaded_snapshot(), None, Some(info), &View::default(), "", "");
+        let view = View { layout: Layout::Classic, ..View::default() };
+        scene.build(&atlas, &loaded_snapshot(), None, Some(info), &view, "", "");
         let at = |x: f32, y: f32| scene.frame.touch.hit(x, y).map(|h| h.target);
         assert_eq!(at(30.0, 370.0), Some(Target::Action(Action::PlayPause)));
         assert_eq!(at(40.0, 425.0), Some(Target::Action(Action::Cue)));

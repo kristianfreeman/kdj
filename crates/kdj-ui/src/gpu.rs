@@ -60,6 +60,8 @@ uniform float u_col0;
 uniform float u_cpp;
 uniform float u_played;
 uniform float u_ncols;
+// 1: time runs down the panel (columns by y) and the bands spread across it.
+uniform float u_vertical;
 in vec2 v_pos;
 out vec4 o;
 const vec3 LOW = vec3(0.12, 0.31, 0.85);
@@ -74,7 +76,9 @@ vec3 bands(float col) {
     return texelFetch(u_tex, ivec2(c % 4096, c / 4096), 0).rgb;
 }
 void main() {
-    float c0 = u_col0 + (v_pos.x - u_rect.x) * u_cpp;
+    bool down = u_vertical > 0.5;
+    float along = down ? v_pos.y - u_rect.y : v_pos.x - u_rect.x;
+    float c0 = u_col0 + along * u_cpp;
     float span = max(u_cpp, 1.0);
     int taps = int(clamp(ceil(span), 1.0, 8.0));
     vec3 b = vec3(0.0);
@@ -82,7 +86,8 @@ void main() {
         if (i >= taps) break;
         b = max(b, bands(c0 + span * (float(i) + 0.5) / float(taps)));
     }
-    float d = abs(v_pos.y - (u_rect.y + u_rect.w * 0.5)) / (u_rect.w * 0.5);
+    float d = down ? abs(v_pos.x - (u_rect.x + u_rect.z * 0.5)) / (u_rect.z * 0.5)
+                   : abs(v_pos.y - (u_rect.y + u_rect.w * 0.5)) / (u_rect.w * 0.5);
     vec3 col;
     if (d <= b.b) col = HIGH;
     else if (d <= b.g && d <= b.r) col = OVERLAP;
@@ -117,6 +122,7 @@ struct WaveUniforms {
     cpp: Option<glow::UniformLocation>,
     played: Option<glow::UniformLocation>,
     ncols: Option<glow::UniformLocation>,
+    vertical: Option<glow::UniformLocation>,
 }
 
 /// The offscreen framebuffer for snapshots, kept while its size holds.
@@ -182,6 +188,7 @@ impl Gpu {
                 cpp: loc(wave, "u_cpp"),
                 played: loc(wave, "u_played"),
                 ncols: loc(wave, "u_ncols"),
+                vertical: loc(wave, "u_vertical"),
             };
             // Both programs sample texture unit 0, for good.
             for (p, sampler) in [(quad, "u_atlas"), (wave, "u_tex")] {
@@ -349,6 +356,7 @@ impl Gpu {
                 gl.uniform_1_f32(u.cpp.as_ref(), w.cols_per_px);
                 gl.uniform_1_f32(u.played.as_ref(), w.played_col);
                 gl.uniform_1_f32(u.ncols.as_ref(), count_f32(t.cols));
+                gl.uniform_1_f32(u.vertical.as_ref(), if w.vertical { 1.0 } else { 0.0 });
                 gl.draw_arrays(glow::TRIANGLES, gl_int(i * 6), 6);
             }
         }

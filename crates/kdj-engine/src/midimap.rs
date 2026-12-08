@@ -410,9 +410,9 @@ mod tests {
         assert_eq!(on(&[0x9e, 25, 127]), Some((Action::PlayPause, Target::Deck(0))));
         assert_eq!(on(&[0x9e, 26, 127]), Some((Action::Cue, Target::Deck(1))));
         assert_eq!(on(&[0x9e, 27, 127]), Some((Action::PlayPause, Target::Deck(1))));
-        // Top-left encoder one click clockwise (two's complement 1): fine
-        // tempo up; its push resets it. The grid's third row nudges.
-        assert_eq!(on(&[0xbe, 0, 1]), Some((Action::TempoUp, Target::Deck(0))));
+        // Top-left encoder one click clockwise (two's complement 1): jog
+        // forward; its push resets the tempo. The grid's third row nudges.
+        assert_eq!(on(&[0xbe, 0, 1]), Some((Action::JogForward, Target::Deck(0))));
         assert_eq!(on(&[0x9e, 52, 127]), Some((Action::TempoReset, Target::Deck(0))));
         assert_eq!(on(&[0x9e, 31, 127]), Some((Action::NudgeForward, Target::Deck(1))));
         // LOCK, and SHIFT + LOCK unlocks; LAYER and SHIFT are SHIFT.

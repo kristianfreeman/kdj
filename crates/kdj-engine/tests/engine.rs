@@ -498,7 +498,7 @@ fn a_deck_becomes_a_drum_machine_and_back() {
     click[..2].fill(1.0);
     rig.handle.steps(StepsCommand::Sample(0, Some(Arc::new(Sample::new("click".into(), click)))));
     for step in 0..16 {
-        rig.handle.steps(StepsCommand::Set { voice: 0, step, hit: Hit::Accent });
+        rig.handle.steps(StepsCommand::Set { voice: 0, step, hit: Hit::On });
     }
     // Play starts the pattern, not the track. With no timeline it runs at
     // 120 BPM, a sixteenth every 6,000 frames, from the next beat.
@@ -565,7 +565,7 @@ fn the_drums_play_on_the_beat_of_the_deck_they_follow() {
     click[..2].fill(1.0);
     rig.handle.steps(StepsCommand::Sample(0, Some(Arc::new(Sample::new("click".into(), click)))));
     for step in 0..16 {
-        rig.handle.steps(StepsCommand::Set { voice: 0, step, hit: Hit::Accent });
+        rig.handle.steps(StepsCommand::Set { voice: 0, step, hit: Hit::On });
     }
     // The timeline at 120; the deck followed plays at 128, 10.1 beats in when
     // the timeline was at 0.
@@ -592,4 +592,43 @@ fn the_drums_play_on_the_beat_of_the_deck_they_follow() {
         let off = beat.mul_add(4.0, -(beat * 4.0).round()).abs() / 4.0;
         assert!(off * 60.0 / 128.0 * f64::from(SR) < 1.0, "frame {frame}: {off} beats off a sixteenth");
     }
+}
+
+#[test]
+fn fill_stays_on_when_tapped_and_goes_off_when_held_and_let_go() {
+    let mut rig = Rig::new(true);
+    rig.handle.steps(StepsCommand::Enter);
+    let fill = |s: Snapshot| s.steps.is_some_and(|v| v.fill);
+    let s = rig.hold(Action::KeyLock);
+    assert!(fill(s), "on as it goes down");
+    let s = rig.release(Action::KeyLock);
+    assert!(fill(s), "a tap: it stays on");
+    let s = rig.press(Action::KeyLock);
+    assert!(!fill(s), "tapped again: off");
+
+    rig.hold(Action::KeyLock);
+    let s = rig.run_secs(0.5);
+    assert!(fill(s), "on while held");
+    let s = rig.release(Action::KeyLock);
+    assert!(!fill(s), "held, then let go: off");
+}
+
+#[test]
+fn a_stopped_decks_jog_finds_its_way_slowly_or_fast() {
+    let mut rig = Rig::new(true);
+    let start = rig.run(1).pos;
+    // Turned slowly: a few milliseconds a click.
+    rig.press(Action::JogForward);
+    let s = rig.run_secs(0.2);
+    let slow = s.pos - start;
+    assert!((-0.004f64).mul_add(f64::from(SR), slow).abs() < 1.0, "{slow} frames");
+    // Spun: clicks close together go further each.
+    let before = s.pos;
+    for _ in 0..10 {
+        rig.handle.send(Action::JogForward, Edge::Press);
+    }
+    let s = rig.run(2);
+    let spun = (s.pos - before) / 10.0;
+    assert!(spun > 5.0 * slow, "{spun} frames a click, spun");
+    assert!(!s.playing);
 }

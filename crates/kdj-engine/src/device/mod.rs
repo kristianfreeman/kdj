@@ -398,9 +398,9 @@ mod tests {
         assert_eq!(d.control(Address::Note(26)).map(|p| p.control.rect[0]), Some(2.0), "column 3");
         assert_eq!(main(&d, Address::Note(36)), Some(("HOT A", Target::Deck(0))));
         // Encoders: the turn and the push.
-        let tempo = d.control(Address::Cc(0)).expect("top left encoder");
-        assert_eq!(tempo.main.as_ref().map(|p| p.label.as_str()), Some("TEMPO"));
-        assert_eq!(tempo.push.as_ref().map(|p| p.label.as_str()), Some("TEMPO 0"));
+        let jog = d.control(Address::Cc(0)).expect("top left encoder");
+        assert_eq!(jog.main.as_ref().map(|p| p.label.as_str()), Some("JOG"));
+        assert_eq!(jog.push.as_ref().map(|p| p.label.as_str()), Some("TEMPO 0"));
         assert_eq!(main(&d, Address::Cc(3)), Some(("LOOP ×2/÷2", Target::Deck(1))));
         assert_eq!(main(&d, Address::Cc(16)), Some(("TEMPO", Target::Deck(0))));
         assert_eq!(main(&d, Address::Note(15)), Some(("SHIFT", Target::Focused)), "SHIFT");

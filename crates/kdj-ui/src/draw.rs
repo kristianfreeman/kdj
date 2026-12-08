@@ -44,6 +44,9 @@ pub struct Wave {
     pub cols_per_px: f32,
     /// Columns before this are drawn dimmed (already played).
     pub played_col: f32,
+    /// Time runs down the panel instead of across: `col0` is at its top
+    /// edge, `cols_per_px` counts down it, and the bands spread sideways.
+    pub vertical: bool,
 }
 
 #[derive(Default, Debug)]

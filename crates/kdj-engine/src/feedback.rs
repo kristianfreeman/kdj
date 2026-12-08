@@ -124,6 +124,7 @@ fn generator_lit(action: Action, s: &Snapshot) -> Option<bool> {
             Action::PlayPause => flash(v.beat, v.running),
             Action::Cue => v.roll.is_some(),
             Action::LoopToggle => v.build.is_some(),
+            Action::KeyLock => v.fill,
             _ => false,
         });
     }

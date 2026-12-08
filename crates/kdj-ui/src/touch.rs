@@ -48,11 +48,14 @@ pub struct Hit {
 }
 
 impl Hit {
-    /// Where `x` falls across the target, 0 at its left edge to 1 at its right.
+    /// Where (`x`, `y`) falls along the target, 0 to 1: across it left to
+    /// right, or down it top to bottom if it's taller than it's wide (a
+    /// vertical overview strip).
     #[must_use]
-    pub fn fraction(&self, x: f32) -> f64 {
-        let [rx, _, w, _] = self.rect;
-        f64::from(((x - rx) / w.max(1.0)).clamp(0.0, 1.0))
+    pub fn fraction(&self, x: f32, y: f32) -> f64 {
+        let [left, top, width, height] = self.rect;
+        let along = if height > width { (y - top) / height.max(1.0) } else { (x - left) / width.max(1.0) };
+        f64::from(along.clamp(0.0, 1.0))
     }
 }
 
@@ -106,8 +109,10 @@ mod tests {
     #[test]
     fn fraction_is_clamped_to_the_target() {
         let h = Hit { target: Target::Needle, rect: [100.0, 0.0, 200.0, 10.0] };
-        assert!((h.fraction(200.0) - 0.5).abs() < 1e-9);
-        assert!((h.fraction(50.0)).abs() < 1e-9);
-        assert!((h.fraction(400.0) - 1.0).abs() < 1e-9);
+        assert!((h.fraction(200.0, 0.0) - 0.5).abs() < 1e-9);
+        assert!((h.fraction(50.0, 0.0)).abs() < 1e-9);
+        assert!((h.fraction(400.0, 0.0) - 1.0).abs() < 1e-9);
+        let down = Hit { target: Target::Needle, rect: [0.0, 100.0, 20.0, 400.0] };
+        assert!((down.fraction(10.0, 200.0) - 0.25).abs() < 1e-9, "a tall strip goes by y");
     }
 }

@@ -134,6 +134,29 @@ fn playing(track: &Arc<Track>, at: f64) -> Result<Sim> {
     Ok(sim)
 }
 
+/// One playing deck in each layout of the deck screen.
+fn layout_stories(book: &mut Book, sim: &mut Sim) -> Result<()> {
+    book.screen.ui.view.key = kdj_library::key::Camelot::parse("Am");
+    let layouts = [
+        (
+            kdj_ui::Layout::Middle,
+            "Split, waveform in the middle",
+            "The default: the track's numbers left, its buttons right.",
+        ),
+        (kdj_ui::Layout::Left, "Split, waveform on the left", "Settings › Display › Deck layout: Left."),
+        (kdj_ui::Layout::Classic, "Across", "Settings › Display › Deck layout: Across, the first layout."),
+    ];
+    for (layout, name, note) in layouts {
+        book.screen.ui.view.layout = layout;
+        let snap = sim.snapshot();
+        let (w, h, px) = book.screen.render(&snap, None, &sim.track, Some(('B', true)))?;
+        write_png(&book.add("Deck", name, note), w, h, &px)?;
+    }
+    book.screen.ui.view.layout = kdj_ui::Layout::Middle;
+    book.screen.ui.view.key = None;
+    Ok(())
+}
+
 fn deck_stories(book: &mut Book) -> Result<()> {
     let track = synth(134.0, 1);
 
@@ -147,6 +170,7 @@ fn deck_stories(book: &mut Book) -> Result<()> {
 
     let mut sim = playing(&track, 42.0)?;
     book.deck("Playing", "Auto grid (no Rekordbox analysis), key lock and quantize on.", &mut sim, "")?;
+    layout_stories(book, &mut sim)?;
 
     let mut sim = playing(&track, 40.5)?;
     press(&mut sim, Action::BeatLoop4);
@@ -333,16 +357,16 @@ fn sync_view_stories(book: &mut Book) -> Result<()> {
     Ok(())
 }
 
-/// A deck as a drum machine: a kit of eight samples and a pattern.
-fn drums_stories(book: &mut Book) -> Result<()> {
+const DRUM_KIT: [&str; 8] = ["kick 909", "snare 909", "clap", "closed hat", "open hat", "ride", "low tom", "hey"];
+
+/// The storybook's drum machine: eight samples and a pattern, and with
+/// `fill`, a fill (a snare run into the next bar, and toms).
+fn drum_kit(fill: bool) -> kdj_engine::steps::Steps {
     use std::sync::Arc;
 
-    use kdj_engine::Mode;
     use kdj_engine::steps::{Hit, Sample, Steps};
-    use kdj_ui::drums::Drums;
 
-    const KIT: [&str; 8] = ["kick 909", "snare 909", "clap", "closed hat", "open hat", "ride", "low tom", "hey"];
-    let rows: [&str; 8] = [
+    const ROWS: [&str; 8] = [
         "A...o...o...o...",
         ".......o......o.",
         "....A.......A...",
@@ -352,27 +376,29 @@ fn drums_stories(book: &mut Book) -> Result<()> {
         ".............o.o",
         "..........o.....",
     ];
-    let kit = || {
-        let mut s = Steps::new(48_000);
-        for (voice, name) in KIT.iter().enumerate() {
-            s.set_sample(voice, Some(Arc::new(Sample::new((*name).into(), vec![0.0; 2]))));
-            for (step, c) in rows[voice].chars().enumerate() {
-                s.set(
-                    voice,
-                    step,
-                    if c == 'A' {
-                        Hit::Accent
-                    } else if c == 'o' {
-                        Hit::On
-                    } else {
-                        Hit::Off
-                    },
-                );
-            }
+    let mut s = Steps::new(48_000);
+    for (voice, name) in DRUM_KIT.iter().enumerate() {
+        s.set_sample(voice, Some(Arc::new(Sample::new((*name).into(), vec![0.0; 2]))));
+        for (step, c) in ROWS[voice].chars().enumerate() {
+            s.set(voice, step, if c == '.' { Hit::Off } else { Hit::On });
         }
-        s
-    };
-    let names = || KIT.map(String::from);
+    }
+    if fill {
+        for (voice, step) in [(1, 12), (1, 13), (1, 14), (1, 15), (6, 10), (6, 14)] {
+            s.set_fill_step(voice, step, Hit::On);
+        }
+    }
+    s
+}
+
+/// A deck as a drum machine: a kit of eight samples and a pattern.
+fn drums_stories(book: &mut Book) -> Result<()> {
+    use kdj_engine::Mode;
+    use kdj_engine::steps::Steps;
+    use kdj_ui::drums::Drums;
+
+    let kit = || drum_kit(false);
+    let names = || DRUM_KIT.map(String::from);
     let snap =
         |s: &Steps| Snapshot { mode: Mode::Steps, steps: Some(s.view()), link_bpm: Some(126.0), ..Snapshot::default() };
     let mut out = [0.0; 256];
@@ -385,6 +411,17 @@ fn drums_stories(book: &mut Book) -> Result<()> {
     (d.names, d.letter) = (names(), 'B');
     let file =
         book.add("Drums", "A pattern", "Playing step 10; the ride muted; the kick picked, its whole sample playing.");
+    book.screen.save_drums_png(&file, &mut d, &snap(&s), "")?;
+
+    let mut s = drum_kit(true);
+    s.play();
+    s.render(&mut out, 66.75, 126.0);
+    s.set_fill(true);
+    let file = book.add(
+        "Drums",
+        "Fill",
+        "FILL on: the fill's hatched steps play on top, taps edit them, the pattern's own steps dim.",
+    );
     book.screen.save_drums_png(&file, &mut d, &snap(&s), "")?;
 
     let mut s = kit();

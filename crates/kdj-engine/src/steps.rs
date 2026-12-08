@@ -6,6 +6,10 @@
 //! step 1 falls on the timeline's bar line, so the pattern sits in time with
 //! the other deck wherever it's playing. It starts on the next beat.
 //!
+//! A fill is a second layer of steps, as on an Elektron: they play only
+//! while FILL is on, on top of the pattern, and while it's on a tap on a
+//! step sets or clears a fill step instead.
+//!
 //! A roll repeats one voice: held, at a fixed rate; or as a build over a
 //! number of bars from the next bar line, quarter notes doubling up to
 //! thirty-seconds and getting louder, ending on the downbeat after it (the
@@ -39,8 +43,6 @@ const MAX_SKIP: i64 = 2;
 /// A hit that cuts off the one before it fades that one out over this many
 /// frames (~1.3 ms at 48 kHz), so it never clicks.
 const FADE: usize = 64;
-/// A plain hit, against an accent's 1: about 4.4 dB down.
-const ON_GAIN: f32 = 0.6;
 /// A build starts this loud and rises to full.
 const BUILD_FROM_GAIN: f32 = 0.35;
 /// The longest sample a voice takes: a one-shot, not a track.
@@ -53,31 +55,21 @@ pub const ROLLS: [f64; 3] = [0.5, 0.25, 0.125];
 /// Builds, in bars.
 pub const BUILDS: [u32; 3] = [4, 8, 16];
 
-/// One step of one voice.
+/// One step of one voice: it plays, at the voice's level, or it doesn't.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Hit {
     #[default]
     Off,
     On,
-    Accent,
 }
 
 impl Hit {
-    /// What a tap on the step makes it: off, on, accent, off.
+    /// What a tap on the step makes it: on if off, off if on.
     #[must_use]
     pub const fn next(self) -> Self {
         match self {
             Self::Off => Self::On,
-            Self::On => Self::Accent,
-            Self::Accent => Self::Off,
-        }
-    }
-
-    const fn gain(self) -> f32 {
-        match self {
-            Self::Off => 0.0,
-            Self::On => ON_GAIN,
-            Self::Accent => 1.0,
+            Self::On => Self::Off,
         }
     }
 }
@@ -320,6 +312,10 @@ impl Build {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StepsView {
     pub pattern: Pattern,
+    /// The fill's steps: they play only while `fill` is on.
+    pub fill_pattern: Pattern,
+    /// FILL is on: the fill plays, and taps edit it.
+    pub fill: bool,
     /// Muted voices, a bit each (voice 0 is bit 0).
     pub muted: u8,
     /// Voices with a sample, a bit each.
@@ -347,6 +343,8 @@ pub struct StepsView {
 #[derive(Debug)]
 pub struct Steps {
     pattern: Pattern,
+    fill_pattern: Pattern,
+    fill: bool,
     voices: [Voice; VOICES],
     running: bool,
     /// Started: the beat it plays from.
@@ -370,6 +368,8 @@ impl Steps {
     pub fn new(sample_rate: u32) -> Self {
         Self {
             pattern: [[Hit::Off; STEPS]; VOICES],
+            fill_pattern: [[Hit::Off; STEPS]; VOICES],
+            fill: false,
             voices: [const { Voice::new() }; VOICES],
             running: false,
             start_at: None,
@@ -443,11 +443,12 @@ impl Steps {
             let step = step_of(tick);
             self.step = Some(step);
             for (v, voice) in self.voices.iter_mut().enumerate() {
-                let hit = self.pattern[v][step];
-                if hit == Hit::Off || voice.muted || roll.is_some_and(|(r, _)| r.voice == v) {
+                let fill = self.fill && self.fill_pattern[v][step] == Hit::On;
+                let hit = self.pattern[v][step] == Hit::On || fill;
+                if !hit || voice.muted || roll.is_some_and(|(r, _)| r.voice == v) {
                     continue;
                 }
-                voice.trigger(hit.gain());
+                voice.trigger(1.0);
             }
         }
         if let Some((r, gain)) = roll
@@ -495,18 +496,37 @@ impl Steps {
         }
     }
 
-    /// Off, on, accent, off: a tap on the step.
+    /// Set a fill step. Out of range does nothing.
+    pub fn set_fill_step(&mut self, voice: usize, step: usize, hit: Hit) {
+        if let Some(h) = self.fill_pattern.get_mut(voice).and_then(|v| v.get_mut(step)) {
+            *h = hit;
+        }
+    }
+
+    /// A tap on the step: on if off, off if on; in the fill while FILL's on.
     pub fn cycle(&mut self, voice: usize, step: usize) {
-        if let Some(h) = self.pattern.get_mut(voice).and_then(|v| v.get_mut(step)) {
+        let layer = if self.fill { &mut self.fill_pattern } else { &mut self.pattern };
+        if let Some(h) = layer.get_mut(voice).and_then(|v| v.get_mut(step)) {
             *h = h.next();
         }
     }
 
-    /// Clear a voice's steps.
+    /// Clear a voice's steps (its fill's, while FILL's on).
     pub fn clear(&mut self, voice: usize) {
-        if let Some(v) = self.pattern.get_mut(voice) {
+        let layer = if self.fill { &mut self.fill_pattern } else { &mut self.pattern };
+        if let Some(v) = layer.get_mut(voice) {
             *v = [Hit::Off; STEPS];
         }
+    }
+
+    /// FILL on (the fill plays, taps edit it) or off.
+    pub const fn set_fill(&mut self, on: bool) {
+        self.fill = on;
+    }
+
+    #[must_use]
+    pub const fn fill(&self) -> bool {
+        self.fill
     }
 
     pub fn set_muted(&mut self, voice: usize, muted: bool) {
@@ -625,6 +645,8 @@ impl Steps {
         };
         StepsView {
             pattern: self.pattern,
+            fill_pattern: self.fill_pattern,
+            fill: self.fill,
             muted: bits(&|v| v.muted),
             loaded: bits(&|v| v.sample.is_some()),
             running: self.running,
@@ -718,12 +740,12 @@ mod tests {
     fn steps_land_on_their_sixteenths_of_the_bar() {
         let mut s = Steps::new(SR);
         s.set_sample(0, Some(click()));
-        s.set(0, 0, Hit::Accent);
+        s.set(0, 0, Hit::On);
         s.set(0, 6, Hit::On);
         s.play();
         // Starts on beat 0, where it is, so plays step 0 and step 6.
         let hits = onsets(&run(&mut s, 0.0, 4.0));
-        assert_eq!(hits, vec![(0, 1.0), (6 * 6000, ON_GAIN)]);
+        assert_eq!(hits, vec![(0, 1.0), (6 * 6000, 1.0)]);
     }
 
     #[test]
@@ -731,7 +753,7 @@ mod tests {
         let mut s = Steps::new(SR);
         s.set_sample(0, Some(click()));
         for step in 0..STEPS {
-            s.set(0, step, Hit::Accent);
+            s.set(0, step, Hit::On);
         }
         // Half a beat into bar 3: the next beat is 9, which is step 4.
         s.render(&mut [0.0; 2], 8.5, BPM);
@@ -739,6 +761,23 @@ mod tests {
         let hits = onsets(&run(&mut s, 8.5, 1.0));
         assert_eq!(hits.iter().map(|h| h.0).collect::<Vec<_>>(), vec![12_000, 18_000], "from beat 9");
         assert_eq!(s.view().step, Some(6), "beat 9.5, where the run left off, is step 6");
+    }
+
+    #[test]
+    fn fill_steps_play_only_while_fill_is_on_and_taps_then_edit_them() {
+        let mut s = Steps::new(SR);
+        s.set_sample(0, Some(click()));
+        s.set(0, 0, Hit::On);
+        s.set_fill(true);
+        s.cycle(0, 8);
+        s.set_fill(false);
+        assert_eq!(s.view().pattern[0][8], Hit::Off, "the tap went to the fill");
+        assert_eq!(s.view().fill_pattern[0][8], Hit::On);
+        s.play();
+        let at = |hits: Vec<(usize, f32)>| hits.into_iter().map(|h| h.0).collect::<Vec<_>>();
+        assert_eq!(at(onsets(&run(&mut s, 0.0, 4.0))), vec![0], "fill off: the pattern alone");
+        s.set_fill(true);
+        assert_eq!(at(onsets(&run(&mut s, 4.0, 4.0))), vec![0, 48_000], "fill on: and step 9");
     }
 
     #[test]
@@ -790,8 +829,8 @@ mod tests {
         let mut s = Steps::new(SR);
         // A long, steady sample: a cut would jump straight to 0.
         s.set_sample(0, Some(Arc::new(Sample::new("hum".into(), vec![0.5; 48_000]))));
-        s.set(0, 0, Hit::Accent);
-        s.set(0, 1, Hit::Accent);
+        s.set(0, 0, Hit::On);
+        s.set(0, 1, Hit::On);
         s.play();
         let left = run(&mut s, 0.0, 0.5);
         // At step 1 the old hit is still there, fading, under the new one.

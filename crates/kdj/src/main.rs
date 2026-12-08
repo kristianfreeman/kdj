@@ -736,6 +736,15 @@ impl App {
         let elsewhere = here.iter().enumerate().filter(|&(i, _)| i != self.focus).map(|(_, &d)| d).chain(others);
         self.browser.mixing_into = mix_into(elsewhere, here.get(self.focus).and_then(|d| d.key));
         self.browser.camelot = self.settings.choice(settings::Key::KeyNames) != Some(1);
+        let layout = match self.settings.choice(settings::Key::Layout) {
+            Some(1) => kdj_ui::Layout::Left,
+            Some(2) => kdj_ui::Layout::Classic,
+            _ => kdj_ui::Layout::Middle,
+        };
+        for slot in &mut self.slots {
+            let view = &mut slot.ui.view;
+            (view.layout, view.key, view.camelot) = (layout, slot.key, self.browser.camelot);
+        }
     }
 
     /// Tell the other kdjs where the beats are on the decks here, and give

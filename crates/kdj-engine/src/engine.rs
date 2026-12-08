@@ -45,6 +45,14 @@ const TAKEOVER_PCT: f64 = 0.15;
 /// lock scratch buffer is sized for `MAX_RATE`.
 const MIN_RATE: f64 = 0.25;
 const MAX_RATE: usize = 2;
+/// A stopped deck's jog moves this far a tick (seconds) turned slowly, and
+/// this far spun: ticks less than `JOG_SPIN_SECS` apart.
+const JOG_STEP_SECS: f64 = 0.004;
+const JOG_SPUN_SECS: f64 = 0.04;
+const JOG_SPIN_SECS: f64 = 0.06;
+/// A FILL press held this long (seconds) is held, not tapped: the fill goes
+/// off on release instead of staying on.
+const FILL_HOLD_SECS: f64 = 0.3;
 /// Grid tempo limits for manual BPM edits.
 const MIN_BPM: f64 = 20.0;
 const MAX_BPM: f64 = 400.0;
@@ -204,7 +212,7 @@ pub enum StepsCommand {
     Enter,
     /// Back to the track; the pattern stops and what's sounding rings out.
     Leave,
-    /// A tap on a step: off, on, accent, off.
+    /// A tap on a step: on if off, off if on.
     Cycle {
         voice: usize,
         step: usize,
@@ -467,6 +475,11 @@ pub struct Engine {
     shepard: Shepard,
     /// The deck the generators keep time with, if any.
     follow: Option<Follow>,
+    /// When a stopped deck's jog last ticked (audio clock): spun or turned slowly.
+    last_jog: Option<u64>,
+    /// When a FILL press turned the fill on (audio clock): let go soon, it
+    /// stays on; held, it's off again on release.
+    fill_since: Option<u64>,
     /// A generator's block (drums, riser), mixed in after the track's.
     steps_out: Vec<f32>,
 }
@@ -535,6 +548,8 @@ impl Engine {
             steps: Steps::new(cfg.sample_rate),
             shepard: Shepard::new(cfg.sample_rate),
             follow: None,
+            last_jog: None,
+            fill_since: None,
             steps_out: vec![0.0; cfg.max_block * 2],
         };
         let (snap_in, snap_out) = triple_buffer::triple_buffer(&engine.snapshot_now());
@@ -995,9 +1010,15 @@ impl Engine {
 
     /// A deck's controls, on the drum machine. The pads (hot cues A–H) hit
     /// the voices; CUE and the nudges roll the picked voice while held (1/16,
-    /// 1/8, 1/32); the beat jumps pick a voice; the tempo encoder sets its
+    /// 1/8, 1/32); the beat jumps pick a voice; the jog (or tempo) encoder sets its
     /// decay (push: mute) and the loop encoder a build's length (push: build).
+    /// KEY LOCK is FILL: held, the fill plays while it's down; tapped, it
+    /// stays on till the next tap.
     fn steps_input(&mut self, action: Action, edge: Edge) {
+        if action == Action::KeyLock {
+            self.fill_button(edge);
+            return;
+        }
         let s = &mut self.steps;
         if let Some(i) = action.hot_cue_index() {
             if edge == Edge::Press {
@@ -1014,8 +1035,8 @@ impl Engine {
             (Action::PlayPause, _) => s.play_pause(),
             (Action::BeatJumpBack, _) => s.select_by(-1),
             (Action::BeatJumpForward, _) => s.select_by(1),
-            (Action::TempoUp, _) => s.decay_by(-1),
-            (Action::TempoDown, _) => s.decay_by(1),
+            (Action::TempoUp | Action::JogForward, _) => s.decay_by(-1),
+            (Action::TempoDown | Action::JogBack, _) => s.decay_by(1),
             (Action::TempoReset, _) => s.toggle_mute_selected(),
             (Action::LoopDouble, _) => s.build_length_by(1),
             (Action::LoopHalve, _) => s.build_length_by(-1),
@@ -1024,7 +1045,29 @@ impl Engine {
         }
     }
 
-    /// A deck's controls, on the riser: the tempo encoder sets how many bars
+    /// FILL: a press turns the fill on, or off if it was on; let go after
+    /// `FILL_HOLD`, it was held, and the fill goes off with it.
+    fn fill_button(&mut self, edge: Edge) {
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a third of a second of frames")]
+        let hold = (FILL_HOLD_SECS * f64::from(self.grid.sample_rate)) as u64;
+        match edge {
+            Edge::Press if self.steps.fill() => {
+                self.steps.set_fill(false);
+                self.fill_since = None;
+            }
+            Edge::Press => {
+                self.steps.set_fill(true);
+                self.fill_since = Some(self.clock);
+            }
+            Edge::Release => {
+                if self.fill_since.take().is_some_and(|t| self.clock.saturating_sub(t) >= hold) {
+                    self.steps.set_fill(false);
+                }
+            }
+        }
+    }
+
+    /// A deck's controls, on the riser: the jog (or tempo) encoder sets how many bars
     /// an octave takes (push: up or down), the beat jumps send it down or up,
     /// the loop encoder's push swaps saw and triangle.
     fn shepard_input(&mut self, action: Action, edge: Edge) {
@@ -1034,8 +1077,8 @@ impl Engine {
         let s = &mut self.shepard;
         match action {
             Action::PlayPause => s.play_pause(),
-            Action::TempoUp => s.bars_by(1),
-            Action::TempoDown => s.bars_by(-1),
+            Action::TempoUp | Action::JogForward => s.bars_by(1),
+            Action::TempoDown | Action::JogBack => s.bars_by(-1),
             Action::TempoReset => s.set_rising(!s.view().rising),
             Action::BeatJumpBack => s.set_rising(false),
             Action::BeatJumpForward => s.set_rising(true),
@@ -1299,14 +1342,21 @@ impl Engine {
         }
     }
 
-    /// While playing, a jog tick bends speed briefly; stopped, it steps the
-    /// playhead like a phase step.
+    /// While playing, a jog tick bends speed briefly, like the edge of a jog;
+    /// stopped, it moves the playhead: a little a tick turned slowly, more
+    /// spun (ticks close together), like searching with a CDJ's jog.
     fn jog(&mut self, dir: f64) {
         if self.playing {
             self.nudge.jog(dir);
-        } else {
-            self.shift(dir * self.phase_step());
+            return;
         }
+        let rate = f64::from(self.grid.sample_rate);
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a fraction of a second of frames")]
+        let spin = (JOG_SPIN_SECS * rate) as u64;
+        let spinning = self.last_jog.is_some_and(|t| self.clock.saturating_sub(t) < spin);
+        self.last_jog = Some(self.clock);
+        let secs = if spinning { JOG_SPUN_SECS } else { JOG_STEP_SECS };
+        self.shift(dir * secs * rate);
     }
 
     /// Step the phase by a few milliseconds; on SYNC, it holds the new phase.
