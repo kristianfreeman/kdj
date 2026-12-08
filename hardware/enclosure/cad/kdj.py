@@ -301,6 +301,26 @@ STAND_SKIN = checks.MIN_WALL                 # stand under the screw's head
 STAND_BORE_R = 3.0                           # room for the head and a screwdriver
 STAND_BOSS_R = 5.0
 
+# --- Bender lever -----------------------------------------------------------------
+# A spring-centred KY-023 joystick behind the front wall, right of the logo,
+# its stem out through a slot that lets it go only left and right: a bend
+# lever, as on a Roland. Right speeds the deck up, left slows it, let go and
+# it's back. It's screwed to a printed bracket, screwed down through the
+# floor like the plates; the stem's cap comes off to go through the slot, and
+# goes back on outside. Its wires (an ADS1115 between it and the Pi's I2C, on
+# the header pins above the DAC) aren't modelled.
+# A TYPICAL KY-023'S SIZES, NOT YET MEASURED: calipers on the one bought
+# before printing anything that holds it.
+KY_PCB = (34.0, 26.0, 1.6)                   # along the wall, up, thick
+KY_HOLES = [(sx * 14.5, sz * 10.5) for sx in (-1, 1) for sz in (-1, 1)]   # from the stick
+KY_BODY = (20.0, 20.0, 13.0)                 # the stick's housing: wide, tall, deep (towards the wall)
+KY_PIVOT, KY_STEM, KY_STEM_D, KY_TILT = 6.0, 25.0, 5.0, 25.0   # pivot and stem's end above the PCB; stem; degrees each way
+LEVER_AT = (100.0, 26.0)                     # the stick: x along the front, z
+LEVER_PCB_Y = WALL + KY_BODY[2] + 0.6        # the PCB's wall-side face
+BRACKET_T, BRACKET_FOOT = 2.0, 12.0          # its upright; its foot, back along the floor
+BRACKET_X = (90.0, 114.0)                    # the foot: clear of the Pi's post and board, and the fan
+BRACKET_SCREWS = [(BRACKET_X[0] + 5.0, None), (BRACKET_X[1] - 5.0, None)]
+
 # --- Labels --------------------------------------------------------------------
 # Debossed into the outside faces. On their own they read in raking light;
 # filled (a second filament, or paint wiped into them) they read at a glance.
@@ -308,7 +328,7 @@ STAND_BOSS_R = 5.0
 FONT = str(Path(__file__).resolve().parent / "fonts" / "GeistMono-Bold.ttf")   # Geist Mono (SIL OFL), as in the logo
 DEBOSS = 0.6
 JACK_NAMES = {"RCA L": "L", "RCA R": "R", "3.5 mm": "LINE"}
-REVISION = "KDJ-1  rev B"
+REVISION = "KDJ-1  rev C"
 # Each face a label can sit on: (the text's x, the face's outward normal), so
 # it reads the right way round from outside.
 FACES = {"back": ((-1, 0, 0), (0, 1, 0)), "front": ((1, 0, 0), (0, -1, 0)),
@@ -793,6 +813,9 @@ def base_model(lettered=True):
     for face in ("back", "left"):                   # the plates' screws, up through the floor
         for x, y in plate_screw_axes(face):
             base -= Pos(x, y, -1) * Cylinder(M25 / 2, FLOOR + 2, align=CTR_XY)
+    base -= lever_slot()
+    for x, y in bracket_screws():                   # the lever's bracket, screwed down
+        base -= Pos(x, y, -1) * Cylinder(M25 / 2, FLOOR + 2, align=CTR_XY)
     for x, y in STAND_SCREWS if not KICKSTAND else []:   # bosses on the floor, a nut dropped in each
         base += Pos(x, y, FLOOR - 0.01) * Cylinder(STAND_BOSS_R, NUT_T + 0.3 + 0.01, align=CTR_XY)
         base -= Pos(x, y, FLOOR) * extrude(RegularPolygon((NUT_AF + NUT_ROOM) / math.sqrt(3), 6), amount=NUT_T + 1)
@@ -909,16 +932,70 @@ def stand_model():
         for dy in (0, LIP_T):
             stand -= Pos(x, y + dy, -NUT_UNDER) * Cylinder(3.8, NUT_UNDER + 1, align=(Align.CENTER, Align.CENTER, Align.MIN))
         stand -= Pos(x - 3.8, y, -NUT_UNDER) * Box(7.6, LIP_T, NUT_UNDER + 1, align=MIN)
-    for face in ("back", "left"):                   # the plates' screw heads
-        for x, y in plate_screw_axes(face):
-            stand -= Pos(x, y, -HEAD_DEEP) * Cylinder(HEAD_R, HEAD_DEEP + 1, align=CTR_XY)
+    for x, y in [p for face in ("back", "left") for p in plate_screw_axes(face)] + bracket_screws():   # screw heads under the floor
+        stand -= Pos(x, y, -HEAD_DEEP) * Cylinder(HEAD_R, HEAD_DEEP + 1, align=CTR_XY)
     for x, y in STAND_SCREWS:                       # up through it into the box: a bore from the desk to the skin
         stand -= Pos(x, y, -STAND_SKIN) * Cylinder(STAND_BORE_R, 300, align=(Align.CENTER, Align.CENTER, Align.MAX))
         stand -= Pos(x, y, -STAND_SKIN - 1) * Cylinder(M25 / 2, STAND_SKIN + 2, align=CTR_XY)
     return tag(stand, f"Stand, {ANGLE:g}°", "#8a6fb3")
 
 
-PRINTED = ("base", "plates", "stand", "rails", "feet", "legs")
+def lever_slot():
+    """Through the front wall: as long as the stem swings at the outside face,
+    as tall as the stem and some."""
+    x, z = LEVER_AT
+    d = LEVER_PCB_Y - KY_PIVOT                      # pivot to the outside face
+    length = 2 * (d * math.tan(math.radians(KY_TILT)) + KY_STEM_D / 2 + 0.5)
+    height = KY_STEM_D + 1.0
+    return on_face(RectangleRounded(length, height, height / 2 - 0.01), "front", (x, 0, z), WALL + 1, proud=0.5)
+
+
+def lever_model():
+    """The KY-023 (bought), for the collision check: its PCB, the stick's
+    housing, the stem, cap off."""
+    x, z = LEVER_AT
+    w, h, t = KY_PCB
+    parts = [tag(Pos(x - w / 2, LEVER_PCB_Y, z - h / 2) * Box(w, t, h, align=MIN), "KY-023 board", "#1e4fa3"),
+             tag(Pos(x - KY_BODY[0] / 2, LEVER_PCB_Y - KY_BODY[2], z - KY_BODY[1] / 2) * Box(KY_BODY[0], KY_BODY[2], KY_BODY[1], align=MIN),
+                 "KY-023 stick housing", "#202020"),
+             tag(Pos(x, LEVER_PCB_Y - KY_PIVOT, z) * Rot(90, 0, 0) * Cylinder(KY_STEM_D / 2, KY_STEM - KY_PIVOT, align=CTR_XY),
+                 "KY-023 stem", "#202020")]
+    return parts
+
+
+def bracket_screws():
+    y = LEVER_PCB_Y + KY_PCB[2] + BRACKET_T + NUT_C + NUT_ROOM / 2 + checks.MIN_WALL
+    return [(sx, y) for sx, _ in BRACKET_SCREWS]
+
+
+def bracket_model():
+    """Prints foot down: an upright the KY-023 screws to (heads on the stick's
+    side, nuts behind), a window behind the stick's solder pins, peaked so it
+    needs no bridge; a foot along the floor, two nut pockets in it, and a
+    gusset at each end."""
+    x, z = LEVER_AT
+    w, h, t = KY_PCB
+    y0 = LEVER_PCB_Y + t                            # the upright's front face, against the PCB
+    rim = 1.0                                       # past the PCB, so its holes have a wall round them
+    top = z + h / 2 + rim
+    upright = Pos(x - w / 2 - rim, y0, FLOOR) * Box(w + 2 * rim, BRACKET_T, top - FLOOR, align=MIN)
+    window = Polygon((-9, -8), (9, -8), (9, -1), (0, 9), (-9, -1), align=None)
+    upright -= Plane(origin=(x, y0 - 1, z), x_dir=(1, 0, 0), z_dir=(0, 1, 0)).location * extrude(window, amount=BRACKET_T + 2)
+    for hx, hz in KY_HOLES:
+        upright -= Pos(x + hx, y0 - 1, z + hz) * Rot(-90, 0, 0) * Cylinder(M25 / 2, BRACKET_T + 2, align=CTR_XY)
+    (x0, x1), yb = BRACKET_X, y0 + BRACKET_T
+    foot = Pos(x0, yb - 0.01, FLOOR) * Box(x1 - x0, BRACKET_FOOT + 0.01, BOSS_H_PLATE, align=MIN)
+    gussets = [Pos(gx, 0, 0) * extrude(Plane.YZ * Polygon((yb - 0.01, FLOOR), (yb + BRACKET_FOOT, FLOOR), (yb - 0.01, FLOOR + 8.0), align=None), amount=2.0)
+               for gx in (x0, x1 - 2.0)]
+    bracket = upright + foot + gussets[0] + gussets[1]
+    for sx, sy in bracket_screws():
+        wd = NUT_AF + NUT_ROOM
+        bracket -= Pos(sx - wd / 2, sy - POCKET_L / 2, FLOOR + BOSS_FLOOR) * Box(wd, POCKET_L, BOSS_H_PLATE, align=MIN)
+        bracket -= Pos(sx, sy, FLOOR - 1) * Cylinder(M25 / 2, BOSS_FLOOR + 1.5, align=CTR_XY)
+    return tag(bracket, "Lever bracket (printed)", "#7c8492")
+
+
+PRINTED = ("base", "plates", "stand", "rails", "feet", "legs", "bracket")
 
 # Everything bought that goes in, checked against hardware.toml (checks.py):
 # a screw passes `through` mm before it threads, then needs enough thread in
@@ -940,7 +1017,13 @@ USES = [
     {"part": "screw M2.5x6", "count": 2, "where": "box to stand, up through the stand's skin and the floor into nuts",
      "through": STAND_SKIN + FLOOR, "into": "nut"},
     {"part": "nut M2.5", "count": 2, "where": "in the floor's bosses, for the stand's screws"},
-]) + ([
+]) + [
+    {"part": "screw M2.5x6", "count": 4, "where": "KY-023 to its bracket, nuts behind",
+     "through": KY_PCB[2] + BRACKET_T, "into": "nut"},
+    {"part": "screw M2.5x6", "count": 2, "where": "lever bracket, up through the floor into nuts in its foot",
+     "through": FLOOR + BOSS_FLOOR, "into": "nut"},
+    {"part": "nut M2.5", "count": 6, "where": "the lever: behind its board, in its bracket's foot"},
+] + ([
     {"part": "screw M2.5x8", "count": 4, "where": "hinge rails, up into the floor's bosses",
      "through": 4.0, "into": "plastic", "depth": FLOOR + BOSS_H},
     {"part": "filament 1.75 mm", "count": 2, "where": "hinge pins"},
@@ -982,6 +1065,8 @@ def main():
         "pi": [pi_model(), heatsink_model()] + standoffs_model(),
         **({"fan": [fan_model()]} if FAN else {}),
         "dac": dac_model(),
+        "lever": lever_model(),
+        "bracket": [bracket_model()],
         "screen": screen_model(),
         "ribbon": ribbon_model(),
         # The letters' fill, as a second filament or paint would leave it.
@@ -1003,6 +1088,7 @@ def main():
     # For printing: the base floor-down, the rails spine-face down, the feet
     # and legs flat.
     atomic(OUT / "base.stl", lambda f: export_stl(groups["base"][0], f))
+    atomic(OUT / "lever-bracket.stl", lambda f: export_stl(Pos(0, 0, -FLOOR) * groups["bracket"][0], f))
     # Quick test prints, no DAC measurements needed. The base's back-left
     # side, 10 mm high: the Pi's posts, both plates' grooves, the rails'
     # bosses (screw the rails and a leg on to try the hinge). And a template
@@ -1086,6 +1172,7 @@ def main():
         to_print += [(leg_model(i, a, False, lettered=False), Location()) for i, a in enumerate(LEGS)]
     else:
         to_print += [(groups["stand"][0], on_desk)]
+    to_print += [(groups["bracket"][0], Location())]
     problems = checks.run([(shape.label, shape, loc) for shape, loc in to_print], USES, ALLOW)
     if overlaps:
         atomic(LIVE / "collisions.glb", lambda f: export_gltf(Compound(children=overlaps), f, binary=True))
