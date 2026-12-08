@@ -193,7 +193,7 @@ IN_D = max(SCREEN_D, PI_D + 10) + 2 * GAP
 # The screen's bay is the box rev A-C were; rev D adds the controls, under a
 # printed lid: a strip in front of the screen and one down its right.
 BAY_W, BAY_D = IN_W + 2 * WALL, IN_D + 2 * WALL
-FRONT_D, SIDE_W = 44.0, 18.0
+FRONT_D, SIDE_W = 49.5, 18.0
 BAY_Y = FRONT_D                              # the bay's front outside face, now a wall inside
 OUT_W, OUT_D = BAY_W + SIDE_W, BAY_D + FRONT_D
 IN_W, IN_D = OUT_W - 2 * WALL, OUT_D - 2 * WALL
@@ -316,26 +316,33 @@ STAND_BOSS_R = 5.0
 # knob and the bend lever (a KY-023 joystick, its stem through a slot that
 # lets it go only left and right); down the right, the tempo fader. Buttons
 # are MX keyboard switches, clipped into the lid (thinned to a plate's 1.5 mm
-# round each), under printed caps with their names on; knobs are EC11
-# encoders held by their nuts; the fader is a 60 mm slide pot. NONE MEASURED
-# YET: the bought parts below are typical sizes, for the layout. How the
-# fader is held under the lid waits for calipers on it.
-# x, y in the box (y from the front); the cap's width and depth (16 at least:
-# an MX housing is 15.6 square over the lid); its legend.
-KEYS = {"HOT 1": (16.0, 33.0, 16.0, 16.0, "1"), "HOT 2": (33.0, 33.0, 16.0, 16.0, "2"),
-        "HOT 3": (50.0, 33.0, 16.0, 16.0, "3"), "HOT 4": (67.0, 33.0, 16.0, 16.0, "4"),
-        "SYNC": (88.0, 33.0, 16.0, 16.0, "SYNC"), "MASTER": (105.0, 33.0, 16.0, 16.0, "MSTR"),
-        "CUE": (19.0, 14.0, 17.0, 17.0, "CUE"), "PLAY": (37.5, 14.0, 17.0, 17.0, "PLAY"),
-        "JUMP BACK": (56.0, 14.0, 16.0, 16.0, "<"), "JUMP FORWARD": (88.0, 14.0, 16.0, 16.0, ">")}
+# round each), under blank caps; knobs are EC11 encoders held by their nuts;
+# the fader is a 60 mm slide pot. NONE MEASURED YET: the bought parts below
+# are typical sizes, for the layout. How the fader is held under the lid
+# waits for calipers on it.
+# Everything sits on one grid: seven columns, two rows. Each control's name
+# is engraved in the lid just in front of it, nearer it than the next row.
+CAP = 16.0                                   # a cap's side: 16 at least, an MX housing is 15.6 square over the lid
+PITCH, COL_X = 17.5, 19.0                    # column to column; the first column
+ROW_Y = (16.0, 38.0)                         # the front row, the back
+LABEL_DROP = CAP / 2 + 2.5                   # a control's middle to its name's
+def grid(col, row):
+    return (COL_X + col * PITCH, ROW_Y[row])
+# Each key's place and the name under it.
+KEYS = {"HOT 1": (*grid(0, 1), "HOT 1"), "HOT 2": (*grid(1, 1), "HOT 2"),
+        "HOT 3": (*grid(2, 1), "HOT 3"), "HOT 4": (*grid(3, 1), "HOT 4"),
+        "SYNC": (*grid(4, 1), "SYNC"), "MASTER": (*grid(5, 1), "MASTER"),
+        "CUE": (*grid(0, 0), "CUE"), "PLAY": (*grid(1, 0), "PLAY"),
+        "JUMP BACK": (*grid(2, 0), "< JUMP"), "JUMP FORWARD": (*grid(4, 0), "JUMP >")}
 MX_CUT, MX_PLATE = 14.0, 1.5                 # the plate hole; the plate's thickness, which its clips grip
 MX_CLIPS = 16.0                              # the clips' reach, top and bottom: the lid's thinned there
 MX_BELOW, MX_PINS, MX_TOP = 5.0, 3.3, (15.6, 6.6)   # housing under the plate's top, its pins; housing over it
 EC11 = (12.5, 13.5, 6.5, 7.2)                # body w, d, h under the lid; its bushing's hole
 FADER_X = BAY_W + SIDE_W / 2 - WALL / 2      # the right strip's middle, inside
 FADER_Y = (BAY_Y - 12.0, BAY_Y + 63.0)       # its body: forward, leaving the strip's back end for the KDJ-1 plate
-KNOBS = {"LOOP": (72.0, 14.0), "BROWSE": (FADER_X, 21.0)}   # loop between the jumps; browse in front of the fader
+KNOBS = {"LOOP": grid(3, 0), "BROWSE": grid(6, 0)}         # loop between the jumps; browse last
 FADER_TRAVEL, FADER_SLOT_W, FADER_BODY = 60.0, 4.0, (10.0, 9.0)   # body w, h under the lid
-LEVER_AT = (116.0, 16.0)                     # the stick, x and y
+LEVER_AT = grid(5, 0)                        # the stick, x and y
 KY_PCB = (34.0, 26.0, 1.6)                   # x, y, thick: lying flat, the stick up
 KY_BODY = (20.0, 20.0, 13.0)                 # the stick's housing on it
 KY_PIVOT, KY_STEM, KY_STEM_D, KY_TILT = 6.0, 25.0, 5.0, 25.0   # pivot and stem's end above the PCB; stem; degrees each way
@@ -996,12 +1003,12 @@ def lever_slot_size():
 
 
 def lid_labels():
-    """(text, x, y, degrees): the knobs' names over them, the fader's
-    beside its slot, the lever's over its slot."""
-    gap = 4.0 + 1.5                                 # a knob's hole edge to its name's middle
-    out = [(name, x, y + EC11[3] / 2 + gap, 0) for name, (x, y) in KNOBS.items()]
+    """(text, x, y, degrees): every key's, knob's and the lever's name in
+    front of it; the fader's beside its slot."""
+    out = [(text, x, y - LABEL_DROP, 0) for x, y, text in KEYS.values()]
+    out += [(name, x, y - LABEL_DROP, 0) for name, (x, y) in KNOBS.items()]
+    out.append(("BEND", LEVER_AT[0], LEVER_AT[1] - LABEL_DROP, 0))
     out.append(("TEMPO", FADER_X - 7.0, sum(FADER_Y) / 2, 90))
-    out.append(("BEND", LEVER_AT[0], LEVER_AT[1] + lever_slot_size()[1] / 2 + 4.5, 0))
     return out
 
 
