@@ -294,12 +294,11 @@ ANGLE = float(os.environ.get("ANGLE", 30))
 # flush. Under the floor vents the wedge is cut away, open to the back, so
 # air comes in behind and up. Decks set out in a column, one behind another:
 # the cables of those in front (USB-C power, audio) lie on the desk under the
-# ones behind, in channels open underneath from the stand's front face to
+# ones behind, in a cavity open underneath from the stand's front face to
 # that cut-away, so the stand sets down over them. The front edge stands off
-# the desk for the channels' height and a skin over them.
-CABLE_CHANNELS = (3, 10.0, 8.0, 2.0)         # how many; each one's width (two cables side by side; no
-                                             # wider: their ceilings print as bridges) and height; the ribs between
-STAND_LIFT = CABLE_CHANNELS[2] + 2.0         # the box's front bottom edge this far off the desk
+# the desk for the cavity's height and a skin over it.
+CABLE_CAVITY = (36.0, 8.0)                   # width (seven or so cables side by side), height
+STAND_LIFT = CABLE_CAVITY[1] + 2.0           # the box's front bottom edge this far off the desk
 LIP_X = (0.0, OUT_W)                         # the box's full width
 LIP_T, LIP_H = 3.0, 10.0                     # its thickness (into the front wall: the front posts' screw bores
                                              # are 5.25 in, so no deeper) and height up the wall
@@ -966,7 +965,7 @@ def stand_on_desk():
 def stand_model():
     """Everything under the floor, between the planes of the box's front and
     back walls, down to the desk; the lip; cut away under the floor vents,
-    open to the back; the cable channels in from the front; pocketed for the Pi posts' studs and nuts (long enough
+    open to the back; the cable cavity in from the front; pocketed for the Pi posts' studs and nuts (long enough
     for the first base, which sits LIP_T further back). Returned in the box's
     frame. One solid, no face steeper than 30 degrees past upright: it prints
     as it stands, no support."""
@@ -978,10 +977,8 @@ def stand_model():
     nuts = min(placed(hx, hy)[1] for hx, hy in PI_HOLES) - 3.8 - 0.5    # the front posts' pockets go in it too
     y0 = (min(min(v.min.Y for v in floor_vents) - 2, nuts)) * math.cos(math.radians(ANGLE))   # where it starts, on the desk
     stand -= desk.inverse() * (Pos(x0, y0, -1) * Box(x1 - x0, 300, 300, align=MIN))
-    n, w, h, rib = CABLE_CHANNELS
-    cx = (x0 + x1) / 2 - (n * w + (n - 1) * rib) / 2
-    for i in range(n):                              # from in front of it, on the desk, into the cut-away
-        stand -= desk.inverse() * (Pos(cx + i * (w + rib), -50, -1) * Box(w, y0 + 50 + 1, h + 1, align=MIN))
+    w, h = CABLE_CAVITY                             # from in front of it, on the desk, into the cut-away
+    stand -= desk.inverse() * (Pos((x0 + x1 - w) / 2, -50, -1) * Box(w, y0 + 50 + 1, h + 1, align=MIN))
     stand += stand_lip()
     for hx, hy in PI_HOLES:
         x, y, _ = placed(hx, hy)
@@ -1109,6 +1106,8 @@ ALLOW = [
      "the top of each stand-screw bore: a 6 mm disc the screw's head seats on, tilted with the box, bridged"),
     ("thin", "Back plate", 1.3 if PI == "4" else 0.84,
      "the cover over the unused micro-HDMI ports: a small flat patch, printed as solid bottom layers, not a wall that takes load"),
+    ("overhang", "Stand", CABLE_CAVITY[0],
+     "the cable cavity's ceiling, under the stand where nothing fits to it: PETG bridges it with a little sag"),
     ("thin", "Lid", MX_PLATE,
      "the ledge each MX switch clips under: its clips grip a 1.5 mm plate, the keyboard standard; the lid round it is full thickness"),
 ]
